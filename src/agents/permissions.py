@@ -13,8 +13,9 @@ from typing import Any, Mapping, Optional, Sequence
 from ._cli import executable_name
 
 # 能力矩阵：研究写结果，不含交易/资金（NO-003）
+# deepseek 为 HTTP API 后端（R-004），非 CLI Harness
 CAPABILITY_MATRIX: dict[str, Any] = {
-    "backends": ("codex", "claude", "cursor"),
+    "backends": ("codex", "claude", "cursor", "deepseek"),
     "supports_execute": True,
     "supports_cancel": True,
     "supports_resume": True,
@@ -22,6 +23,8 @@ CAPABILITY_MATRIX: dict[str, Any] = {
     "tools": ("workspace_read", "workspace_write"),
     "trading_tools": (),
     "funds_tools": (),
+    "deepseek_cli_session_resume": "unsupported",
+    "deepseek_workspace_file_harness": "unsupported",
 }
 
 FORBIDDEN_ELEVATION_KEYS = frozenset(
@@ -126,6 +129,18 @@ def build_permission_profile(
     - request_elevated 且配置未授权 → fail-closed
     """
     backend = resolve_backend(backend)
+    if backend == "deepseek":
+        if request_elevated:
+            raise PermissionDeniedError(
+                "deepseek API backend does not support elevated CLI permissions"
+            )
+        return PermissionProfile(
+            backend=backend,
+            elevated=False,
+            profile_id="v2-deepseek-api",
+            notes=("R-004: Chat Completions API; no CLI harness",),
+        )
+
     if request_elevated:
         allowed = {
             "codex": config.allow_danger_full_access,
@@ -201,6 +216,8 @@ def build_v2_command(
     """按权限快照组装 argv（不含最终 prompt / stdin 标记）。"""
     backend = profile.backend
     add_dirs = list(add_dirs or [])
+    if backend == "deepseek":
+        raise ValueError("deepseek uses HTTP Chat Completions; no CLI argv")
 
     if backend == "codex":
         if session_id:

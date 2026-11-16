@@ -1,0 +1,14 @@
+{
+  "id": "chatcmpl-json-1",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"schema\": \"research.research_report.v1\", \"task_id\": \"T-STRUCT\", \"agent_type\": \"deepseek\", \"stock_code\": \"000001.SZ\", \"as_of\": \"2026-11-16T00:00:00+08:00\", \"status\": \"COMPLETE\", \"horizon_days\": 5, \"direction\": \"BULLISH\", \"conclusion\": \"ok\", \"positive_drivers\": [\"a\"], \"negative_drivers\": [\"b\"], \"evidence\": [{\"note\": \"fixture\"}], \"risk_flags\": [], \"missing_information\": [], \"invalidation_conditions\": [\"x\"]}"
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

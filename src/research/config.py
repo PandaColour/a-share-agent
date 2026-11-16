@@ -35,6 +35,15 @@ V2_RESEARCH_DEFAULTS: dict[str, Any] = {
     "risk_parameters": {},
     "engine": "legacy",
     "api_key": "",
+    # R-004 消费槽（DEC-04）：唯一命名空间 backends.deepseek
+    "backends": {
+        "deepseek": {
+            "enabled": False,
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-flash",
+            "timeout_seconds": 60,
+        }
+    },
 }
 
 

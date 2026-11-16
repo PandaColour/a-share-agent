@@ -1,0 +1,14 @@
+{
+  "id": "chatcmpl-blank",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "   "
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

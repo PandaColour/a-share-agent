@@ -88,7 +88,15 @@
         "max_position_pct": 0.1
       },
       "engine": "legacy",
-      "api_key": ""
+      "api_key": "",
+      "backends": {
+        "deepseek": {
+          "enabled": false,
+          "base_url": "https://api.deepseek.com",
+          "model": "deepseek-flash",
+          "timeout_seconds": 60
+        }
+      }
     }
   },
   "stock_selection": {

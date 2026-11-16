@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
 
 from src.research.contracts.constants import AgentResultStatus
 from src.research.contracts.task import AgentResult, AgentTask
@@ -49,6 +49,9 @@ from .workspace import (
     resolve_path,
 )
 
+if TYPE_CHECKING:
+    from .deepseek import DeepSeekAdapter
+
 logger = logging.getLogger(__name__)
 
 RESULT_FILENAMES = ("agent_result.json", "result.json")
@@ -81,18 +84,27 @@ class RuntimeOptions:
 class AgentRuntime:
     """三后端统一 execute/cancel 入口。"""
 
-    def __init__(self, options: Optional[RuntimeOptions] = None) -> None:
+    def __init__(
+        self,
+        options: Optional[RuntimeOptions] = None,
+        *,
+        deepseek_adapter: Optional["DeepSeekAdapter"] = None,
+    ) -> None:
         self.options = options or RuntimeOptions()
         self._lock = threading.RLock()
         self._running: dict[str, _RunningTask] = {}
         self._system_prompt: str = ""
+        self._deepseek = deepseek_adapter
 
     def describe_capabilities(self) -> dict[str, Any]:
+        from .deepseek import describe_deepseek_capabilities
+
         caps = dict(CAPABILITY_MATRIX)
         caps["trading_tools"] = list(caps.get("trading_tools") or ())
         caps["funds_tools"] = list(caps.get("funds_tools") or ())
         caps["tools"] = list(caps.get("tools") or ())
         caps["backends"] = list(caps.get("backends") or ())
+        caps["deepseek"] = describe_deepseek_capabilities()
         return caps
 
     def cancel(self, task_id: str) -> bool:
@@ -119,6 +131,16 @@ class AgentRuntime:
             backend = resolve_backend(task.agent_type)
         except ValueError as exc:
             return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
+
+        # R-004：DeepSeek 经统一 execute，走 HTTP Adapter，不复制 subprocess
+        if backend == "deepseek":
+            return self._execute_deepseek(
+                task,
+                message=message,
+                system_prompt=system_prompt,
+                request_elevated=request_elevated
+                or bool((task.metadata or {}).get("request_elevated")),
+            )
 
         try:
             profile = build_permission_profile(
@@ -190,6 +212,52 @@ class AgentRuntime:
 
         assert last_result is not None
         return last_result
+
+    def _execute_deepseek(
+        self,
+        task: AgentTask,
+        *,
+        message: str,
+        system_prompt: Optional[str],
+        request_elevated: bool,
+    ) -> AgentResult:
+        from .deepseek import DeepSeekAdapter
+
+        try:
+            build_permission_profile(
+                "deepseek",
+                config=self.options.permission_config,
+                request_elevated=request_elevated,
+            )
+        except PermissionDeniedError as exc:
+            return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
+
+        try:
+            ensure_task_workspace(task.output_dir)
+        except (OSError, WorkspaceIsolationError) as exc:
+            return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
+
+        adapter = self._deepseek or DeepSeekAdapter()
+        requested = (task.metadata or {}).get("requested_capability")
+        cancel_event = threading.Event()
+        with self._lock:
+            self._running[task.task_id] = _RunningTask(
+                task_id=task.task_id, cancel_event=cancel_event
+            )
+        try:
+            if cancel_event.is_set():
+                return self._failure_result(
+                    task, "cancelled before deepseek request", status=AgentResultStatus.CANCELLED
+                )
+            return adapter.execute(
+                task,
+                message=message,
+                system_prompt=system_prompt or self._system_prompt,
+                requested_capability=str(requested) if requested else None,
+            )
+        finally:
+            with self._lock:
+                self._running.pop(task.task_id, None)
 
     def _run_once(
         self,

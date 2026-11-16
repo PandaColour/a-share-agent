@@ -1,0 +1,14 @@
+{
+  "id": "chatcmpl-nj",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "not-json-at-all"
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}
