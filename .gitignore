@@ -99,7 +99,12 @@ test_*.py
 !/test/test_research_snapshot.py
 !/test/test_research_snapshot_real.py
 !/test/test_safe_cli_runtime.py
+<<<<<<< HEAD
 !/test/test_deepseek_adapter.py
+=======
+!/test/test_orchestration_dag.py
+!/test/test_orchestration_recovery.py
+>>>>>>> e48ca89dbd1c601f4b536f3dcb20f1ae3eb95985
 
 # 配置文件中的敏感信息
 config/*token*
