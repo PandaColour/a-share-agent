@@ -94,6 +94,10 @@ tmp/
 test_*.py
 !test_backtest_multisource.py
 !/test/test_trading_calendar.py
+!/test/test_r001_contracts.py
+!/test/test_r001_config.py
+!/test/test_r001_contracts.py
+!/test/test_r001_config.py
 
 # 配置文件中的敏感信息
 config/*token*

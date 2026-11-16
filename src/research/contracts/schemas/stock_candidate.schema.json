@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.stock_candidate.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "stock_code",
+    "industry",
+    "roles",
+    "logic",
+    "evidence",
+    "counter_evidence",
+    "catalysts",
+    "realization_window",
+    "invalidation_conditions",
+    "researched_at",
+    "status"
+  ],
+  "properties": {
+    "schema": { "type": "string", "const": "research.stock_candidate.v1" },
+    "stock_code": { "type": "string", "minLength": 1 },
+    "industry": { "type": "string", "minLength": 1 },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "PRODUCER",
+          "CONSUMER",
+          "UPSTREAM_SUPPLIER",
+          "DOWNSTREAM_CUSTOMER",
+          "MIXED"
+        ]
+      }
+    },
+    "logic": { "type": "string", "minLength": 1 },
+    "evidence": { "type": "array", "items": { "type": "object" } },
+    "counter_evidence": { "type": "array", "items": { "type": "object" } },
+    "catalysts": { "type": "array", "items": { "type": "string" } },
+    "realization_window": { "type": "string" },
+    "invalidation_conditions": { "type": "array", "items": { "type": "string" } },
+    "researched_at": { "type": "string" },
+    "status": { "type": "string", "minLength": 1 },
+    "thesis_id": { "type": ["string", "null"] }
+  }
+}

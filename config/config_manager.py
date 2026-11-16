@@ -35,7 +35,10 @@ class ConfigManager:
             return {}
 
     def _apply_env_overrides(self):
-        """应用环境变量覆盖"""
+        """应用环境变量覆盖（仅内存视图，不写回配置文件）。"""
+        if not self._config:
+            return
+
         tushare_token = os.getenv('TUSHARE_TOKEN')
         if tushare_token:
             if 'system_settings' in self._config and 'data_sources' in self._config['system_settings']:
@@ -45,6 +48,31 @@ class ConfigManager:
         if primary_source:
             if 'system_settings' in self._config and 'data_sources' in self._config['system_settings']:
                 self._config['system_settings']['data_sources']['primary_source'] = primary_source
+
+        # V2 安全配置槽：DEEPSEEK_API_KEY 或 V2_API_KEY（真实传输归 R-004）
+        v2_api_key = os.getenv('DEEPSEEK_API_KEY') or os.getenv('V2_API_KEY')
+        if v2_api_key:
+            system = self._config.setdefault('system_settings', {})
+            if isinstance(system, dict):
+                v2 = system.setdefault('v2_research', {})
+                if isinstance(v2, dict):
+                    v2['api_key'] = v2_api_key
+
+        v2_backend = os.getenv('V2_RESEARCH_BACKEND')
+        if v2_backend:
+            system = self._config.setdefault('system_settings', {})
+            if isinstance(system, dict):
+                v2 = system.setdefault('v2_research', {})
+                if isinstance(v2, dict):
+                    v2['backend'] = v2_backend
+
+        v2_engine = os.getenv('V2_RESEARCH_ENGINE')
+        if v2_engine:
+            system = self._config.setdefault('system_settings', {})
+            if isinstance(system, dict):
+                v2 = system.setdefault('v2_research', {})
+                if isinstance(v2, dict):
+                    v2['engine'] = v2_engine
 
     def get(self, key: str, default: Any = None) -> Any:
         """获取配置值，支持点分割路径"""

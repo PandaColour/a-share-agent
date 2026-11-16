@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.agent_task.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "task_id", "role", "as_of", "snapshot_id", "output_dir"],
+  "properties": {
+    "schema": { "type": "string", "const": "research.agent_task.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "minLength": 1 },
+    "agent_type": { "type": ["string", "null"] },
+    "stock_code": { "type": ["string", "null"] },
+    "as_of": { "type": "string", "minLength": 1 },
+    "snapshot_id": { "type": "string", "minLength": 1 },
+    "snapshot_ref": { "type": ["string", "null"] },
+    "output_dir": { "type": "string", "minLength": 1 },
+    "timeout_seconds": { "type": ["integer", "null"], "minimum": 1 },
+    "metadata": { "type": "object" }
+  }
+}

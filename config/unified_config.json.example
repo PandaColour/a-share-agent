@@ -68,6 +68,27 @@
       "yfinance": {
         "enabled": true
       }
+    },
+    "v2_research": {
+      "backend": "",
+      "task_assignments": {
+        "price": "codex",
+        "event": "claude",
+        "flow": "cursor",
+        "risk": "codex"
+      },
+      "concurrency": 2,
+      "timeout_seconds": 300,
+      "work_dir": "research_workspace",
+      "watchlist_pool_size": 50,
+      "industry_cycle_days": 30,
+      "tracking_cycle_days": 1,
+      "data_source_ref": "system_settings.data_sources",
+      "risk_parameters": {
+        "max_position_pct": 0.1
+      },
+      "engine": "legacy",
+      "api_key": ""
     }
   },
   "stock_selection": {

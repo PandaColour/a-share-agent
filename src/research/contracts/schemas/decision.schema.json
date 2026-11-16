@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.decision.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "decision_id", "stock_code", "as_of", "status"],
+  "properties": {
+    "schema": { "type": "string", "const": "research.decision.v1" },
+    "decision_id": { "type": "string", "minLength": 1 },
+    "stock_code": { "type": "string", "minLength": 1 },
+    "as_of": { "type": "string", "minLength": 1 },
+    "status": {
+      "type": "string",
+      "enum": [
+        "OBSERVE",
+        "BUY_CANDIDATE",
+        "HOLD",
+        "REDUCE_CANDIDATE",
+        "SELL_CANDIDATE",
+        "REVIEW_REQUIRED",
+        "NO_ACTION"
+      ]
+    },
+    "rationale": { "type": "string" },
+    "evidence_refs": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.forecast_report.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "task_id",
+    "stock_code",
+    "as_of",
+    "horizon_trading_days",
+    "scenarios"
+  ],
+  "properties": {
+    "schema": { "type": "string", "const": "research.forecast_report.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "stock_code": { "type": "string", "minLength": 1 },
+    "as_of": { "type": "string", "minLength": 1 },
+    "horizon_trading_days": { "type": "integer", "minimum": 1 },
+    "scenarios": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "conditions", "return_range", "main_risks", "rationale"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["UPSIDE", "RANGE", "DOWNSIDE"]
+          },
+          "conditions": { "type": "string", "minLength": 1 },
+          "return_range": { "type": "string", "minLength": 1 },
+          "main_risks": { "type": "array", "items": { "type": "string" } },
+          "rationale": { "type": "string" },
+          "subjective_probability": { "type": ["number", "null"] },
+          "calibrated": { "type": "boolean" },
+          "uncalibrated": { "type": "boolean" }
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": "UPSIDE" } }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": "RANGE" } }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": "DOWNSIDE" } }
+          }
+        }
+      ]
+    }
+  }
+}

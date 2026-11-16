@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.evidence.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "evidence_id", "source", "as_of_or_available_at"],
+  "properties": {
+    "schema": { "type": "string", "const": "research.evidence.v1" },
+    "evidence_id": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "as_of_or_available_at": { "type": "string", "minLength": 1 },
+    "payload_ref": { "type": ["string", "null"] },
+    "summary": { "type": ["string", "null"] },
+    "is_valid": { "type": "boolean" }
+  }
+}
