@@ -98,6 +98,7 @@ test_*.py
 !/test/test_r001_config.py
 !/test/test_research_snapshot.py
 !/test/test_research_snapshot_real.py
+!/test/test_safe_cli_runtime.py
 
 # 配置文件中的敏感信息
 config/*token*
