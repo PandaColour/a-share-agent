@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.agent_result.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "task_id", "status", "as_of"],
+  "properties": {
+    "schema": { "type": "string", "const": "research.agent_result.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "status": {
+      "type": "string",
+      "enum": ["SUCCESS", "FAILURE", "TIMEOUT", "CANCELLED"]
+    },
+    "as_of": { "type": "string", "minLength": 1 },
+    "payload_ref": { "type": ["string", "null"] },
+    "payload": { "type": ["object", "null"] },
+    "error_message": { "type": ["string", "null"] },
+    "role": { "type": ["string", "null"] },
+    "agent_type": { "type": ["string", "null"] },
+    "stock_code": { "type": ["string", "null"] },
+    "snapshot_id": { "type": ["string", "null"] },
+    "output_dir": { "type": ["string", "null"] },
+    "raw_text": { "type": ["string", "null"] },
+    "session_id": { "type": ["string", "null"] },
+    "returncode": { "type": ["integer", "null"] }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "const": "SUCCESS" } },
+        "required": ["status"]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "payload_ref": { "type": "string", "minLength": 1 }
+            },
+            "required": ["payload_ref"]
+          },
+          {
+            "properties": {
+              "payload": { "type": "object" }
+            },
+            "required": ["payload"]
+          }
+        ]
+      },
+      "else": {
+        "properties": {
+          "error_message": { "type": "string", "minLength": 1 }
+        },
+        "required": ["error_message"]
+      }
+    }
+  ]
+}

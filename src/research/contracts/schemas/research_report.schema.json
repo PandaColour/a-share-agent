@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.research_report.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "task_id",
+    "agent_type",
+    "stock_code",
+    "as_of",
+    "status",
+    "horizon_days",
+    "direction",
+    "conclusion",
+    "positive_drivers",
+    "negative_drivers",
+    "evidence",
+    "risk_flags",
+    "missing_information",
+    "invalidation_conditions"
+  ],
+  "properties": {
+    "schema": { "type": "string", "const": "research.research_report.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "agent_type": { "type": "string", "minLength": 1 },
+    "stock_code": { "type": "string", "minLength": 1 },
+    "as_of": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "minLength": 1 },
+    "horizon_days": { "type": "integer" },
+    "direction": {
+      "type": "string",
+      "enum": ["BULLISH", "BEARISH", "NEUTRAL", "UNCERTAIN"]
+    },
+    "conclusion": { "type": "string" },
+    "positive_drivers": { "type": "array", "items": { "type": "string" } },
+    "negative_drivers": { "type": "array", "items": { "type": "string" } },
+    "evidence": { "type": "array", "items": { "type": "object" } },
+    "risk_flags": { "type": "array", "items": { "type": "string" } },
+    "missing_information": { "type": "array", "items": { "type": "string" } },
+    "invalidation_conditions": { "type": "array", "items": { "type": "string" } }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "direction": { "const": "UNCERTAIN" } },
+        "required": ["direction"]
+      },
+      "then": {
+        "properties": {
+          "missing_information": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  ]
+}
