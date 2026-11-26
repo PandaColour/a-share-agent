@@ -1,364 +1,242 @@
 # -*- coding: utf-8 -*-
-"""
-主窗口 - 左侧菜单栏 + 右侧工作区布局
-"""
-from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-                             QStackedWidget, QPushButton, QFrame,
-                             QStatusBar, QMessageBox, QLabel)
+"""恢复左侧菜单和右侧工作区；分析入口只连接多智能体。"""
+from pathlib import Path
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QFont
+from PyQt6.QtGui import QAction
+from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QStackedWidget, QPushButton, QFrame, QMessageBox, QLabel)
 
+from src.qt.agent_settings_widget import AgentSettingsWidget
 from src.qt.analysis_widget import AnalysisWidget
 from src.qt.holdings_widget import HoldingsWidget
-from src.qt.backtest_widget import BacktestWidget
-from src.qt.media_widget import MediaWidget
-from src.qt.stock_comparison_widget import StockComparisonWidget
-from src.qt.research_mode_widget import ResearchModeWidget
+from src.qt.report_pages import SelectionReportPage, HoldingReportPage
+from src.qt.report_repository import pool_stocks
 
 
 class MainWindow(QMainWindow):
-    """主窗口"""
+    PAGE_NAMES = ['选股分析', '持股分析', '持股跟踪', '自媒体', '智能体配置', '运行日志']
 
-    def __init__(self):
+    def __init__(self, output_dir=None, symbols='', data_identity='real', backend=None, settings_path=None):
         super().__init__()
-        self.init_ui()
-
-    def init_ui(self):
-        """初始化UI"""
-        self.setWindowTitle("A股量化交易系统")
-        self.setGeometry(100, 100, 1120, 720)
-
-        # 创建中心部件
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
-
-        # 主布局 - 水平布局（左右结构）
-        main_layout = QHBoxLayout()
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        # === 左侧菜单栏 ===
-        sidebar = self.create_sidebar()
-        main_layout.addWidget(sidebar)
-
-        # === 右侧工作区 ===
+        self.setWindowTitle('A股多智能体研究系统')
+        self.setGeometry(100, 100, 1280, 820)
+        self.agent_settings_widget = AgentSettingsWidget(config_path=settings_path)
+        if backend:
+            self.agent_settings_widget.default_combo.setCurrentText(backend)
+        self.analysis_widget = AnalysisWidget(output_dir=output_dir, symbols=symbols, data_identity=data_identity,
+                                              settings_provider=self.agent_settings_widget.get_settings)
+        self.holdings_widget = HoldingsWidget(output_dir=self.analysis_widget.output_dir)
+        self.selection_page = SelectionReportPage(self.analysis_widget.output_dir)
+        self.hold_analysis_page = HoldingReportPage(self.analysis_widget.output_dir)
+        from src.qt.single_stock_analysis import SingleStockAnalysis
+        self.single_stock_analysis = SingleStockAnalysis(
+            self.analysis_widget.output_dir, self.agent_settings_widget.get_settings, self)
+        self.hold_analysis_page.single_analysis_requested.connect(self.single_stock_analysis.start)
+        self.single_stock_analysis.output.connect(self.analysis_widget.append_output)
+        self.single_stock_analysis.running_changed.connect(self._single_running)
+        self.single_stock_analysis.finished.connect(self._single_finished)
+        self.single_stock_analysis.report_ready.connect(self._single_report_ready)
+        from src.qt.wechat_widget import WechatWidget
+        self.media_widget = WechatWidget(self.analysis_widget.output_dir)
+        self.media_widget.start_requested.connect(self.start_research)
+        self.media_widget.stop_requested.connect(self.analysis_widget.stop_analysis)
+        self.analysis_widget.running_changed.connect(lambda running: self.media_widget.set_running(
+            running, writing=self.analysis_widget._active_mode == "article"))
+        self.industry_widget = self.selection_page
+        # Desktop CLI automation shares the same controller as both report pages.
+        self.research_widget = self.analysis_widget
         self.stacked_widget = QStackedWidget()
-
-        # 创建页面
-        self.analysis_widget = AnalysisWidget()
-        self.holdings_widget = HoldingsWidget()
-        self.backtest_widget = BacktestWidget()
-        self.media_widget = MediaWidget()
-        self.comparison_widget = StockComparisonWidget()
-        self.research_widget = ResearchModeWidget()
-
-        # 添加到堆叠窗口
-        self.stacked_widget.addWidget(self.analysis_widget)   # index 0
-        self.stacked_widget.addWidget(self.holdings_widget)   # index 1
-        self.stacked_widget.addWidget(self.backtest_widget)   # index 2
-        self.stacked_widget.addWidget(self.media_widget)      # index 3
-        self.stacked_widget.addWidget(self.comparison_widget) # index 4
-        self.stacked_widget.addWidget(self.research_widget)   # index 5
-
-        main_layout.addWidget(self.stacked_widget)
-
-        central_widget.setLayout(main_layout)
-
-        # 创建菜单栏
-        self.create_menu_bar()
-
-        # 创建状态栏
-        self.statusBar = QStatusBar()
-        self.setStatusBar(self.statusBar)
-        self.statusBar.showMessage("就绪")
-
-        # 设置窗口样式
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #f5f5f5;
-            }
-        """)
-
-    def create_sidebar(self):
-        """创建左侧菜单栏"""
-        sidebar = QFrame()
-        sidebar.setFrameShape(QFrame.Shape.StyledPanel)
-        sidebar.setFixedWidth(180)
-        sidebar.setStyleSheet("""
-            QFrame {
-                background-color: #2c3e50;
-                border-right: 1px solid #34495e;
-            }
-        """)
-
-        layout = QVBoxLayout()
+        for page in (self.selection_page, self.hold_analysis_page, self.holdings_widget,
+                     self.media_widget, self.agent_settings_widget, self.analysis_widget):
+            self.stacked_widget.addWidget(page)
+        central = QWidget()
+        layout = QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.sidebar = self.create_sidebar()
+        layout.addWidget(self.sidebar)
+        layout.addWidget(self.stacked_widget, 1)
+        self.setCentralWidget(central)
+        self.create_menu_bar()
+        self.setStyleSheet('QMainWindow { background-color: #f5f5f5; }')
+        self.analysis_widget.report_ready.connect(self._report_ready)
+        self.analysis_widget.controller.stock_report_ready.connect(
+            lambda report, path: self.hold_analysis_page.load_latest())
+        self.analysis_widget.controller.stock_report_ready.connect(
+            lambda report, path: self.holdings_widget.reload_pool())
+        self.analysis_widget.analysis_finished.connect(self._analysis_finished)
+        self.hold_analysis_page.pool_changed.connect(self._pool_changed)
+        self.holdings_widget.pool_changed.connect(self.hold_analysis_page.load_latest)
+        self.analysis_widget.running_changed.connect(lambda running: self.holdings_widget.setEnabled(not running))
+        for page in (self.selection_page, self.hold_analysis_page):
+            page.start_requested.connect(self.start_research)
+            page.stop_requested.connect(self.analysis_widget.stop_analysis)
+            self.analysis_widget.running_changed.connect(page.set_running)
+        self.analysis_widget.running_changed.connect(lambda _: self._update_single_stop())
+        self.hold_analysis_page.stop_requested.connect(self.single_stock_analysis.cancel_all)
+        self.analysis_widget.stop_btn.clicked.connect(self.single_stock_analysis.cancel_all)
+        self.agent_settings_widget.settings_changed.connect(self._settings_saved)
+        try:
+            settings = self.agent_settings_widget.get_settings()
+        except ValueError:
+            settings = self.agent_settings_widget.settings()
+        self._settings_saved(settings)
+        self.switch_page(0)
 
-        # 标题
-        title_label = QLabel("A股量化系统")
-        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_label.setStyleSheet("""
-            QLabel {
-                color: white;
-                font-size: 16px;
-                font-weight: bold;
-                padding: 20px 10px;
-                background-color: #1a252f;
-            }
-        """)
-        layout.addWidget(title_label)
-
-        # 菜单按钮样式
-        button_style = """
-            QPushButton {
-                color: #ecf0f1;
-                background-color: transparent;
-                border: none;
-                text-align: left;
-                padding: 15px 20px;
-                font-size: 14px;
-            }
-            QPushButton:hover {
-                background-color: #34495e;
-            }
-            QPushButton:checked {
-                background-color: #3498db;
-                border-left: 4px solid #2980b9;
-            }
-        """
-
-        # 分析按钮
-        self.analysis_btn = QPushButton("📊 股票分析")
-        self.analysis_btn.setCheckable(True)
-        self.analysis_btn.setChecked(True)
-        self.analysis_btn.setStyleSheet(button_style)
-        self.analysis_btn.clicked.connect(lambda: self.switch_page(0))
-        layout.addWidget(self.analysis_btn)
-
-        # 持股跟踪按钮
-        self.holdings_btn = QPushButton("💼 持股跟踪")
-        self.holdings_btn.setCheckable(True)
-        self.holdings_btn.setStyleSheet(button_style)
-        self.holdings_btn.clicked.connect(lambda: self.switch_page(1))
-        layout.addWidget(self.holdings_btn)
-
-        # 历史回测按钮
-        self.backtest_btn = QPushButton("📈 历史回测")
-        self.backtest_btn.setCheckable(True)
-        self.backtest_btn.setStyleSheet(button_style)
-        self.backtest_btn.clicked.connect(lambda: self.switch_page(2))
-        layout.addWidget(self.backtest_btn)
-
-        # 因子研究按钮
-        self.research_btn = QPushButton("🔬 因子研究")
-        self.research_btn.setCheckable(True)
-        self.research_btn.setStyleSheet(button_style)
-        self.research_btn.clicked.connect(lambda: self.switch_page(5))
-        layout.addWidget(self.research_btn)
-
-        # 自媒体内容按钮
-        self.media_btn = QPushButton("📱 自媒体")
-        self.media_btn.setCheckable(True)
-        self.media_btn.setStyleSheet(button_style)
-        self.media_btn.clicked.connect(lambda: self.switch_page(3))
-        layout.addWidget(self.media_btn)
-
-        # 股票对比按钮
-        self.comparison_btn = QPushButton("🔄 股票对比")
-        self.comparison_btn.setCheckable(True)
-        self.comparison_btn.setStyleSheet(button_style)
-        self.comparison_btn.clicked.connect(lambda: self.switch_page(4))
-        layout.addWidget(self.comparison_btn)
-
-        # 添加弹性空间
+    def create_sidebar(self):
+        sidebar = QFrame()
+        sidebar.setFixedWidth(180)
+        sidebar.setStyleSheet('QFrame { background-color: #2c3e50; border-right: 1px solid #34495e; }')
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        title = QLabel('A股研究系统')
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet('color:white;font-size:16px;font-weight:bold;padding:20px 10px;background-color:#1a252f;')
+        layout.addWidget(title)
+        style = '''QPushButton {color:#ecf0f1;background-color:transparent;border:none;text-align:left;
+            padding:15px 16px;font-size:14px;}
+            QPushButton:hover {background-color:#34495e;}
+            QPushButton:checked {background-color:#3498db;border-left:4px solid #2980b9;}'''
+        self.nav_buttons = {}
+        for index, attr, label in ((0,'analysis_btn','🔬 选股分析'),(1,'hold_analysis_btn','📊 持股分析'),
+            (2,'holdings_btn','💼 持股跟踪'),(3,'media_btn','📱 自媒体'),(4,'agent_settings_btn','⚙ 智能体配置'),(5,'logs_btn','📋 运行日志')):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setStyleSheet(style)
+            button.clicked.connect(lambda checked=False, page=index:self.switch_page(page))
+            setattr(self, attr, button)
+            self.nav_buttons[index] = button
+            layout.addWidget(button)
+        self.analysis_btn.setToolTip('按热点查看真实大盘与新闻研究，校验通过后更新股票池')
         layout.addStretch()
-
-        # 底部信息
-        info_label = QLabel("v1.0")
-        info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        info_label.setStyleSheet("""
-            QLabel {
-                color: #7f8c8d;
-                font-size: 10px;
-                padding: 10px;
-            }
-        """)
-        layout.addWidget(info_label)
-
-        sidebar.setLayout(layout)
+        info = QLabel('多智能体 · Tushare')
+        info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        info.setStyleSheet('color:#95a5a6;font-size:11px;padding:12px;')
+        layout.addWidget(info)
         return sidebar
 
     def create_menu_bar(self):
-        """创建菜单栏"""
-        menubar = self.menuBar()
+        menu = self.menuBar()
+        files = menu.addMenu('文件(&F)')
+        action = QAction('退出(&X)',self)
+        action.setShortcut('Ctrl+Q')
+        action.triggered.connect(self.close)
+        files.addAction(action)
+        view = menu.addMenu('视图(&V)')
+        for index, name in enumerate(self.PAGE_NAMES):
+            action = QAction(name,self)
+            action.setShortcut(f'Ctrl+{index+1}')
+            action.triggered.connect(lambda checked=False,page=index:self.switch_page(page))
+            view.addAction(action)
+        view.addSeparator()
+        refresh = QAction('刷新当前页(&R)',self)
+        refresh.setShortcut('F5')
+        refresh.triggered.connect(self.refresh_current)
+        view.addAction(refresh)
+        help_menu = menu.addMenu('帮助(&H)')
+        about = QAction('关于(&A)',self)
+        about.triggered.connect(self.show_about)
+        help_menu.addAction(about)
 
-        # 文件菜单
-        file_menu = menubar.addMenu("文件(&F)")
+    def start_industry(self):
+        self.start_research('select')
 
-        # 退出
-        exit_action = QAction("退出(&X)", self)
-        exit_action.setShortcut("Ctrl+Q")
-        exit_action.triggered.connect(self.close)
-        file_menu.addAction(exit_action)
-
-        # 视图菜单
-        view_menu = menubar.addMenu("视图(&V)")
-
-        # 切换到分析
-        analysis_action = QAction("股票分析(&A)", self)
-        analysis_action.setShortcut("Ctrl+1")
-        analysis_action.triggered.connect(lambda: self.switch_page(0))
-        view_menu.addAction(analysis_action)
-
-        # 切换到持股
-        holdings_action = QAction("持股跟踪(&H)", self)
-        holdings_action.setShortcut("Ctrl+2")
-        holdings_action.triggered.connect(lambda: self.switch_page(1))
-        view_menu.addAction(holdings_action)
-
-        # 切换到回测
-        backtest_action = QAction("历史回测(&B)", self)
-        backtest_action.setShortcut("Ctrl+3")
-        backtest_action.triggered.connect(lambda: self.switch_page(2))
-        view_menu.addAction(backtest_action)
-
-        # 切换到因子研究
-        research_action = QAction("因子研究(&R)", self)
-        research_action.setShortcut("Ctrl+6")
-        research_action.triggered.connect(lambda: self.switch_page(5))
-        view_menu.addAction(research_action)
-
-        # 切换到自媒体
-        media_action = QAction("自媒体内容(&M)", self)
-        media_action.setShortcut("Ctrl+4")
-        media_action.triggered.connect(lambda: self.switch_page(3))
-        view_menu.addAction(media_action)
-
-        # 切换到股票对比
-        comparison_action = QAction("股票对比(&C)", self)
-        comparison_action.setShortcut("Ctrl+5")
-        comparison_action.triggered.connect(lambda: self.switch_page(4))
-        view_menu.addAction(comparison_action)
-
-        view_menu.addSeparator()
-
-        # 刷新
-        refresh_action = QAction("刷新当前页(&R)", self)
-        refresh_action.setShortcut("F5")
-        refresh_action.triggered.connect(self.refresh_current)
-        view_menu.addAction(refresh_action)
-
-        # 帮助菜单
-        help_menu = menubar.addMenu("帮助(&H)")
-
-        # 关于
-        about_action = QAction("关于(&A)", self)
-        about_action.triggered.connect(self.show_about)
-        help_menu.addAction(about_action)
+    def start_research(self, mode='select'):
+        self.switch_page(3 if mode == 'article' else 0 if mode in {'select', 'review'} else 1)
+        self.analysis_widget.start_analysis(mode)
 
     def switch_page(self, index):
-        """切换页面"""
-        # 更新按钮状态
-        self.analysis_btn.setChecked(index == 0)
-        self.holdings_btn.setChecked(index == 1)
-        self.backtest_btn.setChecked(index == 2)
-        self.media_btn.setChecked(index == 3)
-        self.comparison_btn.setChecked(index == 4)
-        self.research_btn.setChecked(index == 5)
-
-        # 切换页面
+        if index not in self.nav_buttons:
+            return
+        for key, button in self.nav_buttons.items():
+            button.setChecked(key == index)
         self.stacked_widget.setCurrentIndex(index)
-
-        # 更新状态栏
-        page_names = ["股票分析", "持股跟踪", "历史回测", "自媒体内容", "股票对比", "因子研究"]
-        self.statusBar.showMessage(f"当前页面: {page_names[index]}")
+        if index == 0:
+            self.selection_page.load_latest()
+        elif index == 1:
+            self.hold_analysis_page.load_latest()
+        elif index == 2:
+            self.holdings_widget.reload_pool()
+        elif index == 3:
+            self.media_widget.load_latest()
+        self.statusBar().showMessage(f'当前页面: {self.PAGE_NAMES[index]}')
 
     def refresh_current(self):
-        """刷新当前页面"""
-        current_index = self.stacked_widget.currentIndex()
-
-        if current_index == 0:
-            # 分析页面无需刷新（每次分析都是新的）
-            self.statusBar.showMessage("分析页面无需刷新")
-        elif current_index == 1:
-            # 刷新持股数据
+        index = self.stacked_widget.currentIndex()
+        if index == 0:
+            self.selection_page.load_latest()
+        elif index == 1:
+            self.hold_analysis_page.load_latest()
+        elif index == 2:
             self.holdings_widget.refresh_holdings()
-            self.statusBar.showMessage("已刷新持股数据")
-        elif current_index == 4:
-            # 刷新股票对比数据
-            self.comparison_widget.load_comparison_data()
-            self.statusBar.showMessage("已刷新股票对比数据")
+        elif index == 3:
+            self.media_widget.load_latest()
+        self.statusBar().showMessage(f'已刷新: {self.PAGE_NAMES[index]}')
+
+    def _settings_saved(self, settings):
+        self.analysis_widget.agent_label.setText('多智能体研究 · 默认 '+settings['default_backend']+' · 角色分工见「智能体配置」')
+
+    def _update_single_stop(self):
+        running = bool(self.single_stock_analysis.controllers) or self.analysis_widget.controller.is_running
+        self.hold_analysis_page.stop_button.setEnabled(running)
+        self.analysis_widget.stop_btn.setEnabled(running)
+
+    def _single_running(self, symbol, running):
+        self.hold_analysis_page.set_stock_running(symbol, running)
+        self._update_single_stop()
+        if running:
+            self.hold_analysis_page.run_label.setText(f'{symbol} 正在单独分析…')
+
+    def _single_finished(self, symbol, code):
+        message = {0: '持股报告已更新', 130: '分析已停止'}.get(code, '分析未完成，请查看运行日志；保留此前报告')
+        self.hold_analysis_page.run_label.setText(f'{symbol}：{message}')
+        self.statusBar().showMessage(f'{symbol}：{message}')
+        self._update_single_stop()
+
+    def _single_report_ready(self, report, path):
+        self.hold_analysis_page.load_latest()
+        self.holdings_widget.reload_pool()
+
+    def _report_ready(self, report, path):
+        if report.get('report_kind') == 'article':
+            self.media_widget.load_latest()
+            return
+        if report.get('report_kind') == 'review':
+            self.selection_page.show_review(report, path)
+            return
+        self.selection_page.output_dir = Path(path).parent
+        self.hold_analysis_page.output_dir = Path(path).parent
+        self.selection_page.load_latest()
+        self.hold_analysis_page.load_latest()
+        self.holdings_widget.reload_pool()
+
+    def _pool_changed(self):
+        """Reflect saved positions immediately, without fetching market data in this action."""
+        try:
+            self.holdings_widget.reload_pool()
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            self.statusBar().showMessage(f'持股跟踪刷新失败：{exc}')
+
+    def _analysis_finished(self, code):
+        if self.analysis_widget._active_mode == "article":
+            if code == 0:
+                self.media_widget.load_latest()
+            else:
+                self.media_widget.status_label.setText("本次写作已停止或失败，请查看运行日志；此前成功草稿仍保留。")
+            self.statusBar().showMessage(self.analysis_widget.status_label.text())
+            return
+        self.hold_analysis_page.load_latest()
+        self.statusBar().showMessage(self.analysis_widget.status_label.text())
+        for page in (self.selection_page, self.hold_analysis_page):
+            page.run_label.setText(self.analysis_widget.status_label.text())
 
     def show_about(self):
-        """显示关于对话框"""
-        QMessageBox.about(
-            self,
-            "关于",
-            "<h2>A股量化交易系统</h2>"
-            "<p>版本: 1.0</p>"
-            "<p>基于TradingAgents框架的A股量化交易系统</p>"
-            "<p>功能:</p>"
-            "<ul>"
-            "<li>📊 股票分析 - 智能选股和分析 (Ctrl+1)</li>"
-            "<li>💼 持股跟踪 - 实时监控持仓 (Ctrl+2)</li>"
-            "<li>📈 历史回测 - 策略回测验证 (Ctrl+3)</li>"
-            "<li>📱 自媒体内容 - 小红书文案生成 (Ctrl+4)</li>"
-            "<li>🔄 股票对比 - 动态选股与持仓对比 (Ctrl+5)</li>"
-            "<li>🔬 因子研究 - 研究模式说明和启用方式 (Ctrl+6)</li>"
-            "</ul>"
-            "<p>快捷键:</p>"
-            "<ul>"
-            "<li>Ctrl+1: 切换到股票分析</li>"
-            "<li>Ctrl+2: 切换到持股跟踪</li>"
-            "<li>Ctrl+3: 切换到历史回测</li>"
-            "<li>Ctrl+4: 切换到自媒体内容</li>"
-            "<li>Ctrl+5: 切换到股票对比</li>"
-            "<li>Ctrl+6: 切换到因子研究</li>"
-            "<li>F5: 刷新当前页</li>"
-            "<li>Ctrl+Q: 退出程序</li>"
-            "</ul>"
-            "<p>© 2025 A-Share Agent</p>"
-        )
+        QMessageBox.about(self,'关于','A股多智能体研究系统\n保留原桌面布局与快捷键。\n'
+            'Codex / Claude / DSH · Tushare 默认数据源\nCtrl+1～6 切换页面 · F5 刷新 · Ctrl+Q 退出')
 
     def closeEvent(self, event):
-        """关闭事件"""
-        # 检查是否有正在运行的分析或回测
-        analysis_running = (hasattr(self.analysis_widget, 'analysis_thread') and
-                          self.analysis_widget.analysis_thread and
-                          self.analysis_widget.analysis_thread.isRunning())
-
-        backtest_running = (hasattr(self.backtest_widget, 'backtest_thread') and
-                          self.backtest_widget.backtest_thread and
-                          self.backtest_widget.backtest_thread.isRunning())
-
-        if analysis_running or backtest_running:
-            running_tasks = []
-            if analysis_running:
-                running_tasks.append("分析")
-            if backtest_running:
-                running_tasks.append("回测")
-
-            reply = QMessageBox.question(
-                self,
-                "确认退出",
-                f"{'、'.join(running_tasks)}正在运行中，确定要退出吗？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
-            )
-
-            if reply == QMessageBox.StandardButton.Yes:
-                # 停止所有运行中的线程
-                if analysis_running:
-                    self.analysis_widget.analysis_thread.stop()
-                    self.analysis_widget.analysis_thread.wait()
-
-                if backtest_running:
-                    self.backtest_widget.backtest_thread.stop()
-                    self.backtest_widget.backtest_thread.wait()
-
-                event.accept()
-            else:
-                event.ignore()
-        else:
-            event.accept()
+        self.single_stock_analysis.shutdown()
+        self.holdings_widget.shutdown()
+        self.analysis_widget.shutdown()
+        super().closeEvent(event)

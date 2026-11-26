@@ -87,7 +87,7 @@ class TestV2Config(unittest.TestCase):
         self.assertEqual(cfg.backend, "codex")
         self.assertEqual(cfg.task_assignments["price"], "codex")
         self.assertEqual(cfg.concurrency, 4)
-        self.assertEqual(cfg.timeout_seconds, 120)
+        self.assertIsNone(cfg.timeout_seconds)  # 旧执行时限已停用
         self.assertEqual(cfg.work_dir, "/tmp/v2-work")
         self.assertEqual(cfg.watchlist_pool_size, 20)
         self.assertEqual(cfg.industry_cycle_days, 60)

@@ -11,6 +11,9 @@ from src.research.contracts.adapters import (
     reject_stdout_only_success,
 )
 from src.research.contracts.constants import (
+    DEFAULT_FEATURE_VERSION,
+    DEFAULT_STATS_VERSION,
+    FEATURE_MISSING,
     LONG_HORIZON_TRADING_DAYS_MAX,
     LONG_HORIZON_TRADING_DAYS_MIN,
     PROTOCOL_VERSION,
@@ -22,8 +25,27 @@ from src.research.contracts.constants import (
 )
 from src.research.contracts.evidence import Evidence
 from src.research.contracts.forecast import ForecastReport, ForecastScenario
+from src.research.contracts.archive import (
+    AgentReportRef,
+    ForecastArchiveInput,
+    ForecastArchiveRecord,
+    MarketStateSnapshot,
+    UNAVAILABLE,
+)
+from src.research.contracts.history import (
+    FeatureDimension,
+    FeatureVector,
+    HistoricalCase,
+    HistoryEvidence,
+    SimilarCaseHit,
+    SimilaritySearchResult,
+)
 from src.research.contracts.models import Decision, IndustryThesis, StockCandidate
-from src.research.contracts.ports import EvaluationStatsPort, PredictionArchivePort
+from src.research.contracts.ports import (
+    EvaluationStatsPort,
+    HistoryStatsPort,
+    PredictionArchivePort,
+)
 from src.research.contracts.reports import ResearchReport
 from src.research.contracts.task import AgentResult, AgentTask
 from src.research.contracts.validation import (
@@ -36,6 +58,9 @@ __all__ = [
     "PROTOCOL_VERSION",
     "LONG_HORIZON_TRADING_DAYS_MIN",
     "LONG_HORIZON_TRADING_DAYS_MAX",
+    "DEFAULT_FEATURE_VERSION",
+    "DEFAULT_STATS_VERSION",
+    "FEATURE_MISSING",
     "AgentResultStatus",
     "Direction",
     "IndustryRole",
@@ -50,8 +75,20 @@ __all__ = [
     "IndustryThesis",
     "StockCandidate",
     "Decision",
+    "FeatureDimension",
+    "FeatureVector",
+    "HistoricalCase",
+    "HistoryEvidence",
+    "SimilarCaseHit",
+    "SimilaritySearchResult",
+    "AgentReportRef",
+    "ForecastArchiveInput",
+    "ForecastArchiveRecord",
+    "MarketStateSnapshot",
+    "UNAVAILABLE",
     "PredictionArchivePort",
     "EvaluationStatsPort",
+    "HistoryStatsPort",
     "SchemaValidationError",
     "validate_payload",
     "redact_secrets",

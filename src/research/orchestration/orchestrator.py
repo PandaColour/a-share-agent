@@ -116,7 +116,7 @@ class DurableOrchestrator:
                     status=initial,
                     attempt=0,
                     max_retries=int(spec.max_retries),
-                    timeout_sec=spec.timeout_sec,
+                    timeout_sec=None,
                     work_dir=work_dir,
                     idempotency_key=key,
                     updated_at=now,
@@ -403,31 +403,14 @@ class DurableOrchestrator:
                     snapshot_id=snapshot_id,
                     work_dir=node.work_dir,
                     attempt=node.attempt,
-                    timeout_sec=node.timeout_sec,
+                    # Old persisted runs may still contain a deadline. Research
+                    # agents now finish naturally or stop on manual cancellation.
+                    timeout_sec=None,
                     metadata={},
                 )
-                timeout = node.timeout_sec
                 result: NodeExecutionResult
                 try:
-                    if timeout is not None and timeout > 0:
-                        result = await asyncio.wait_for(
-                            self.runtime.execute(ctx), timeout=float(timeout)
-                        )
-                    else:
-                        result = await self.runtime.execute(ctx)
-                except asyncio.TimeoutError:
-                    try:
-                        await self.runtime.cancel(node_id)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    result = NodeExecutionResult(
-                        status=NodeStatus.TIMED_OUT,
-                        error=f"timed out after {timeout}s",
-                        runtime_meta={
-                            "exit_code": None,
-                            "log_ref": f"{node.work_dir}/timeout.log",
-                        },
-                    )
+                    result = await self.runtime.execute(ctx)
                 except asyncio.CancelledError:
                     store.transition_node(
                         run_id,

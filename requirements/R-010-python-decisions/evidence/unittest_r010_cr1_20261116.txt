@@ -1,0 +1,46 @@
+test_sc01_seven_states_covered (test_research_decision_engine.TestResearchDecisionEngine.test_sc01_seven_states_covered)
+SC-01：七状态均可产出；含 triggered/veto/evidence_refs。 ... ok
+test_sc02_all_gates_pass_buy (test_research_decision_engine.TestResearchDecisionEngine.test_sc02_all_gates_pass_buy)
+SC-02：六门禁+历史优势 → BUY_CANDIDATE；veto 空。 ... ok
+test_sc03_critical_gap_veto (test_research_decision_engine.TestResearchDecisionEngine.test_sc03_critical_gap_veto)
+SC-03：关键缺失 → 非 BUY；REVIEW；veto 含缺失。 ... ok
+test_sc04_major_risk_veto (test_research_decision_engine.TestResearchDecisionEngine.test_sc04_major_risk_veto)
+SC-04：重大风险否决买入。 ... ok
+test_sc05_tradable_and_budget (test_research_decision_engine.TestResearchDecisionEngine.test_sc05_tradable_and_budget)
+SC-05：不可交易 / 预算不足。 ... ok
+test_sc06_no_historical_edge (test_research_decision_engine.TestResearchDecisionEngine.test_sc06_no_historical_edge)
+SC-06：无历史优势不强买；多数看多不改变。 ... ok
+test_sc07_legacy_score_ignored (test_research_decision_engine.TestResearchDecisionEngine.test_sc07_legacy_score_ignored)
+SC-07：Legacy 高分不能越权。 ... ok
+test_sc08_hold_short_term_weak (test_research_decision_engine.TestResearchDecisionEngine.test_sc08_hold_short_term_weak)
+SC-08：持仓 + 短期转弱 + 中等风险 → HOLD。 ... ok
+test_sc09a_reduce (test_research_decision_engine.TestResearchDecisionEngine.test_sc09a_reduce)
+SC-09a：高风险 → REDUCE_CANDIDATE。 ... ok
+test_sc09b_sell (test_research_decision_engine.TestResearchDecisionEngine.test_sc09b_sell)
+SC-09b：极高 / major / score≥0.8 → SELL。 ... ok
+test_sc09c_risk_input_missing (test_research_decision_engine.TestResearchDecisionEngine.test_sc09c_risk_input_missing)
+SC-09c：风险输入缺失 → REVIEW；非默认 HOLD/SELL。 ... ok
+test_sc10_buy_exit_rule_namespaces (test_research_decision_engine.TestResearchDecisionEngine.test_sc10_buy_exit_rule_namespaces)
+SC-10：买卖规则分离。 ... ok
+test_sc11_major_risk_priority (test_research_decision_engine.TestResearchDecisionEngine.test_sc11_major_risk_priority)
+SC-11：重大风险优先于短期看多。 ... ok
+test_sc12_stricter_position (test_research_decision_engine.TestResearchDecisionEngine.test_sc12_stricter_position)
+SC-12：仓位取更严。 ... ok
+test_sc13_no_score_sum_drive (test_research_decision_engine.TestResearchDecisionEngine.test_sc13_no_score_sum_drive)
+SC-13：禁止 -1～1 / sum 驱动状态。 ... ok
+test_sc14_reproducible (test_research_decision_engine.TestResearchDecisionEngine.test_sc14_reproducible)
+SC-14：同输入两次完全一致。 ... ok
+test_sc15_no_real_trade (test_research_decision_engine.TestResearchDecisionEngine.test_sc15_no_real_trade)
+SC-15：无真实交易；持仓 fixture 哈希不变。 ... ok
+test_sc16_import_and_legacy_note (test_research_decision_engine.TestResearchDecisionEngine.test_sc16_import_and_legacy_note)
+SC-16：可导入；不触碰用户持仓。 ... ok
+test_sc17_conflict_review (test_research_decision_engine.TestResearchDecisionEngine.test_sc17_conflict_review)
+SC-17：冲突信号 → REVIEW；非 BUY。 ... ok
+test_sc18_check04_aggregate (test_research_decision_engine.TestResearchDecisionEngine.test_sc18_check04_aggregate)
+SC-18：强制复核子集聚合断言。 ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.010s
+
+OK
+EXIT:0

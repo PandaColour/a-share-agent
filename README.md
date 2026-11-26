@@ -1,161 +1,184 @@
-# A股量化交易系统
+# A股多智能体研究系统（V2）
 
-A 股量化交易系统，结合 AI 因子分析和多数据源，实现智能选股、持仓分析和历史回测。
+只运行真实数据研究。数据或智能体失败就报错，不使用 Mock、模拟行情或旧量化结果替代。
 
-## 功能介绍
+## 输出目录和智能体协议
 
-### 运行模式
+项目根目录 `config.json` 可修改：
 
-| 模式   | 命令                                 | 说明                                  |
-|------|------------------------------------|-------------------------------------|
-| UI界面 | `python win_main.py ` | UI界面,按界面提示操作                        |
-| 选股分析 | `python main.py --mode select`     | 动态选股 + AI 多维分析，生成推荐列表               |
-| 持仓分析 | `python main.py --mode hold`       | 分析持仓股票（仅 buy_flag=true），收益追踪 + 风险预警 |
-| 全分析  | `python main.py --mode both`       | 选股 + 持仓一站式分析                        |
-| 历史回测 | `python main.py --mode backtest`   | 指定日期范围的历史数据回测，含收益/风险指标              |
-
-### AI 因子系统
-
-- 自动因子生成：每次启动自动生成 2-3 个新因子，持续扩展因子库
-- 多模板支持：动量、波动率、量价、反转、技术形态等因子模板
-- 智能权重优化：基于 IC 分析自动评估和调整因子权重
-- 因子自动筛选：自动禁用表现不佳的因子，保持因子池质量
-
-### 智能股票选择
-
-- 多源整合：配置股票 + 潜力股挖掘 + 龙虎榜热点
-- 前日涨幅过滤：自动过滤前日涨幅过大的股票，提高买入可行性
-- 创业板过滤：可配置排除创业板股票
-
-### 多数据源架构
-
-- **AkShare**：免费 A 股数据源（默认）
-- **Tushare**：专业金融数据接口
-- **YFinance**：Yahoo Finance 全球数据
-- 智能切换：主数据源失败时自动切换到备用源
-
-### 回测系统
-
-- 历史数据回测，支持指定日期范围或向前 N 个月
-- 关键指标：总收益率、年化收益率、夏普比率、最大回撤、胜率
-- 输出：回测报告（JSON/Markdown）、交易记录、K 线图
-
-### 输出文件
-
-分析结果统一保存在 `outputs/YYYYMMDD_HHMMSS/` 目录下：
-
-- `analysis_summary.csv` — 选股分析汇总表
-- `analysis_detailed.json` — 完整分析结果
-- `holdings_analysis.csv` — 持仓分析报表（hold/both 模式）
-- `backtest_results.json` — 回测结果（backtest 模式）
-- `backtest_result.md` — 回测 Markdown 报告
-
----
-
-## 虚拟环境初始化
-
-项目使用 `.venv` 作为虚拟环境目录。初始化步骤：
-
-### 1. 创建虚拟环境
-
-```bash
-# Windows (PowerShell)
-python -m venv .venv
-
-# Windows (CMD)
-python -m venv .venv
+```json
+{
+  "output_dir": "outputs",
+  "agent_max_retries": 3,
+  "holding_max_workers": 3
+}
 ```
 
-### 2. 激活虚拟环境
+`output_dir` 支持绝对路径或相对 `config.json` 的路径；修改后重新启动桌面程序。CLI 显式 `--output-dir` 优先。股票池、报告和 Agent 任务工作目录都位于这个输出根目录下，任务使用独立子目录。切换到新输出目录不会自动复制原股票池，可先复制原 `hold_stock.json`，或重新执行选股分析。
 
-```bash
-# Windows (PowerShell)
-.venv\Scripts\Activate.ps1
+codex、claude、dsh 共用以下规则：
 
-# Windows (CMD)
-.venv\Scripts\activate.bat
+- 最终回复为 JSON 对象：`{"status":"success","task_id":"…","snapshot_id":"…","as_of":"…","payload":{…}}`。正则定位 JSON，JSON 解码器处理嵌套、转义和前后说明文字。程序校验后保存 `result.json`，旧文件不能让空回复成功。
+- 空回复或空对象：使用原 session 修正；`status=processing`：使用原 session 继续，不消耗错误重试次数；其他 CLI/API/JSON 错误或 `status=error`：新建会话。CLI 没有返回 session ID 时明确按失败重建，不猜测最近会话。
+- `agent_max_retries` 是初次请求之外，错误/空回复的重试次数（默认3次）。它不是执行超时；`processing` 不限轮数，仍可手动取消。
+- 当前 session ID 保存在任务目录的 `session.json`；每轮实际 prompt、原始回复和元数据保存在 `turns/0001/` 等目录。新会话返回 ID 后立即更新保存。
+- 选股四阶段还校验业务结构；结构不合格时反馈错误及原始结果，在独立 `*-repair-N` 目录新建会话修正，最多使用 `agent_max_retries` 次。每次保存 `contract_validation.json`，补充证据跨修正累积；超过次数就失败，保留原股票池。程序不会替 Agent 猜区间或补事实；合法的 PENDING 不会为追求入池而自动重试。
 
-# Linux / macOS
-source .venv/bin/activate
+可编辑提示词集中在 `config/prompts/agents/`：`select_hotspot.md`、`select_industry.md`、`select_company.md`、`select_skeptic.md` 是四个顺序选股角色，`role_price.md`、`role_event.md`、`role_flow.md`、`role_risk.md` 是预测角色；`research.md`、`market_selection.md` 是公共任务模板。`final_answner.md` 定义最终 JSON 协议，由程序在所有任务资料和续跑说明之后追加，始终是 prompt 最后一节。模板使用 `$context` 等占位符，修改时保留必要占位符。
+
+## Python 基础采集与 Agent 按需补充
+
+每次分析先创建当天运行目录、渲染 prompt 和 skills，再由 Python 收集基础资料并存入 `base/`，之后才启动 Agent。选股基础资料为大盘、股票目录、最新新闻和可用的社交平台注意力快照；预测基础资料为股票池各股的行情、公司信息和事件。每个 Agent 的 `inputs/context.json` 保存传入它的基础上下文。
+
+发现信息缺口时，Agent 可自行使用已安装的 `tushare-data` skill 补充查询。它通过工作目录的标准库 Python 脚本提交请求，宿主 Python 使用现有 Tushare 客户端执行认证与网络请求；令牌不写入技能、prompt 或 Agent 环境。请求、成功结果与错误保存在当前任务 `.data_requests/`。只有宿主实际取得的成功记录才进入补充证据列表，模型手写的文件不能冒充新证据。
+
+技能源位于 `config/skills/<技能名>/SKILL.md`，支持 `scripts/`、`references/` 等文本资源。每次运行、每轮 Agent 调用都先在**项目根目录** `temp/prompt/`、`temp/skills/` 渲染，再从临时文件安装覆盖工作目录。临时目录按“工作目录名＋路径哈希 / 渲染批次”区分，避免并行角色和重试串用输入。
+
+```text
+temp/
+├── prompt/<工作目录名-哈希>/
+│   ├── latest.json                  # 最新批次位置、目标工作目录、哈希
+│   └── <批次>/
+│       ├── prompt.md                # 完整实际输入，final_answner 在最后
+│       ├── system_prompt.md         # 独立系统提示词（若适用）
+│       ├── startup_prompt.md        # Python 采集前启动说明（运行级批次）
+│       ├── workspace.md             # 工作目录与技能说明
+│       ├── templates/               # 可追溯的源模板副本，仍可含占位符
+│       └── manifest.json
+└── skills/<工作目录名-哈希>/<批次>/tushare-data/
+    ├── SKILL.md
+    ├── scripts/query.py
+    └── references/
 ```
 
-### 3. 安装依赖
+codex / claude 的 stdin、dsh 的 Prompt 参数均从该批次 `prompt.md` **重新读取**；Claude 的独立 system 参数从 `system_prompt.md` 读取。首次启动、错误重试、原会话续跑使用相同流程。渲染或安装失败不启动 Agent，也不回退使用旧输入。
 
-```bash
-pip install -r requirements.txt
+技能安装到输出根目录、当次运行目录和实际 Agent 工作目录下的 `skills/`、`.agents/skills/`、`.claude/skills/`。Markdown 模板支持 `$python`、`$workspace`、`$run_date`，其中 `$workspace` 始终指向最终工作目录。托管文件覆盖刷新，其他用户文件保留。工作目录的 `skills_manifest.json` 记录临时来源、目标文件和哈希；每轮 `meta.json` 记录 `prompt_path`、`system_prompt_path`、`skills_staging_dir`。工作目录里的 `prompt.md` 和 `turns/` 是审计副本，启动参数读取临时目录；更改下次运行内容请修改 `config/` 中的源模板。
+
+Tushare skill 覆盖交易日历、股票目录、指数日线、股票日线、复权因子、公司业务、日频估值、财务指标和业务分部，权限以账户真实响应为准。`base_stock` 免费复用宿主已采集的当日资料；`announcement_search` / `announcement_text` 补充巨潮官方公告和 PDF 正文，保存原文、页码与哈希。当前更新的业务分部或公司简介不冒充历史快照；无法确认截止前可得时用官方历史披露补证。可选补充失败必须披露缺口，不能编造；必需基础数据失败仍停止分析。Claude 仅为该 skill 的查询脚本配置 Bash 执行许可，不开启全局权限绕过。Agent 仍不设置执行超时，可手动取消。
+
+收盘后至 17:00 的日线发布等待窗口内，如果 Tushare 尚未提供当日日线、但上一交易日的复权日线已通过完整性校验，预测统一以该上一交易日为基准，并在报告中披露。股票池中所有标的使用同一基准日；缺失超过一个交易日、行情损坏或等待窗口结束仍缺失，不适用此规则。
+
+## 报告页面与分析入口
+
+| 按钮 | 执行流程 |
+|---|---|
+| 选股分析（绿色） | 真实新闻与社交注意力 → HOTSPOT 主题归纳与热因 → INDUSTRY 供需传导图 → COMPANY 企业核验与预期差 → SKEPTIC 逐主张反证 → 增量维护持续观察池和大盘日报；独立提供三自然月期末价格情景，证据不足不报数值；不预测五日涨跌。 |
+| 持股分析（蓝色） | 读取 `outputs/hold_stock.json` 中的 buy/watch 和首次入选当天的股票 → 按股票并发 → EVENT / FLOW / RISK 独立研究，再由 PRICE 综合证据和量化基线 → 输出一周（5交易日）及一月（20交易日）预期与个股日报。此步骤不改变股票池。 |
+
+左侧「选股分析」「持股分析」打开各自报告，点击导航不会启动任务。页面右上角「开始选股分析」「开始持股分析」才启动对应研究。界面已移除全分析按钮；命令行 `--mode both` 和桌面自动验收参数仍支持按顺序执行两阶段。
+
+当前侧栏为「选股分析」「持股分析」「持股跟踪」「智能体配置」「运行日志」，快捷键为 Ctrl+1～5。「预测记录」「自媒体」「股票对比」已移除，视图菜单同步调整。
+
+选股页按本次真实证据支持的热点数量动态生成子页，不固定热点或候选数量。每个子页分为「热点原因与商业模式」和「下一阶段候选股票与入选理由」，展示生产、上游、下游、盈利逻辑及产业关系图。候选必须有从热点源头到受益环节的连续路径、对应公司业务事实、多期市场反应与业务变化对照、兑现窗口、可检查的指标及失效条件。名称关联和当天强弱不能替代这些推理。
+
+`industry-research` 技能定义完整研究方法；`tushare-data` 技能负责取证。每个关键事实与推断都独立编号并接受反证。业务占比、需求弹性未知时填 null，不猜数字。反证结果分 APPROVE / PENDING / REJECT：APPROVE 仅表示具备持续观察资格；PENDING / REJECT 保留在报告但不新增入池。程序仍拦截关键业务事实缺证、路径不成立、不可得时点证据和明确反证；预期差未知/已充分定价、行情样本不足、催化日期未知只影响观察优先级，写入 `observation_notes` / `tracking_priority`，不要求未来五日上涨。代码校验不能保证自然语言推理必然正确；五日预测也仍是未经收益校准的研究估计。
+
+每次发布把完整产业假设保存为不可变的 `theses/<thesis_id>/<version>.json`，记录来源、图、预期差、兑现窗口、验证计划；`theses/published.json` 记录成功发布的版本。持股继承同一假设，EVENT / RISK 检查 SUPPORTED / PENDING / INVALIDATED / UNAVAILABLE。短期行情不能单独判长期假设失效，其他公司或截止之后的资料不能验证本股。旧股票池无原假设时显示缺失；下一次选股没出现也不自动判旧假设失效。
+
+持股页左侧显示代码、名称与已买入／今日新增／历史观察标签；右侧先展示「过去表现｜当下状态｜一周预测｜一月预测」及历史真实K线、独立量化基线情景K线、Agent周月目标与区间，再展开生产消费状态、热点是否启动、入池后事件和情绪价格关系。长证据以文件索引进入prompt，原文完整留在Agent目录 inputs/evidence/；不截断事实。旧报告继续按旧版显示，不能补造月度预测。
+
+`holding_max_workers` 为同时研究的股票数（1–8，默认3），每股最多2个独立证据角色同时运行；PRICE等待该股其他角色完成。各股有独立快照、工作目录、会话；成功立即发布日报并刷新界面，一股失败不撤销其他成功报告。总报告明确部分失败。业务JSON校验失败使用新会话修正；所有Agent仍无执行超时。
+
+新版持股报告（holding_analysis.version=4，兼容旧版2/3）由 PRICE 综合后给出唯一最终结论：「下探等待」「上升买入」「高点卖出」。上升买入必须同时有相对低位依据和上升信号；高点卖出需说明相对高位风险或见顶回落证据；下跌后尚无上升趋势、或条件未确认时下探等待并说明待验证信号。每项结论包含比较窗口/基准、趋势证据、风险反证与改判条件，不按预测涨跌幅正负机械映射，也不用绝对股价判断高低。页面和 Markdown 展示同一存档结论；旧报告没有此字段则提示重新分析，不补造标签。结论不改变股票池或实际持仓，不执行交易。
+
+持股基础采集增加真实Tushare moneyflow / block_trade、同股股吧当前列表标题及新闻匹配，来源原始文件和覆盖缺口保存到 base/holding/<股票>/。2000积分支持这两类交易接口（[资金流向文档](https://tushare.pro/document/2?doc_id=170)、[大宗交易文档](https://tushare.pro/document/2?doc_id=161)）；不可用时不造数据。日级交易只使用入池后完整日期、保守到次日可得；当前新闻页面不是完整历史。缺少至少5个可对齐交易日的帖子时，情绪关系必须资料不足，不给相关系数或因果结论。新股入池后尚无交易日时，不用入池前涨跌冒充入池后收益。
+
+量化辅助采用零对数漂移随机游走与真实日收益波动率，一周5／一月20交易日，中位情景保持最新收盘，±1σ只作未校准示意范围。它与Agent调整后的判断分开呈现，不重启旧因子引擎；未来蜡烛和目标标记均为情景，不是实盘行情。新入选保留 entry_origin，后续选股不覆盖首次热点；旧数据没有首次快照时明确缺失或同日存档来源。
+
+「运行日志」是独立左侧导航页面，集中显示两种分析的执行输出、停止按钮和定时设置。定时可选择选股或持股，默认关闭；窗口需保持打开。智能体不设执行时限，可手动停止。所有页面共用同一个分析进程，运行期间两页的开始按钮均禁用。
+
+## 股票池与报告目录
+
+默认位置是项目的 `outputs`，支持 `--output-dir` 使用独立输出根目录。
+
+```text
+outputs/
+├── hold_stock.json
+├── 大盘/
+│   ├── 2026-11-18.json
+│   └── 2026-11-18.md
+├── 000001.SZ/
+│   ├── 2026-11-18.json
+│   └── 2026-11-18.md
+├── 600519.SH/
+│   ├── 2026-11-18.json
+│   └── 2026-11-18.md
+├── full_analysis.json
+├── full_analysis.md
+├── forecast_archive.db
+├── skills/tushare-data/    # 渲染后的技能及脚本
+└── 2026-11-18/runs/
+    └── selection-…/        # 或 prediction-…，各次执行独立保存
+        ├── startup_prompt.md
+        ├── skills_manifest.json
+        ├── base/           # 大盘快照/原始响应，或逐股基础资料
+        └── agents/         # 各角色工作目录、输入、补充查询、会话与结果
 ```
 
-> **注意**：TA-Lib 需要系统级 C 库支持。Windows 下推荐使用预编译包：
-> - 下载地址：https://www.lfd.uci.edu/~gohlke/pythonlibs/#ta-lib
-> - 选择对应 Python 版本的 whl 文件，使用 `pip install <文件名>.whl` 安装
->
-> 如果 TA-Lib 安装失败，AI 因子系统会自动降级，不影响基础分析功能。
+报告文件名取实际运行的上海日期，同一天再次成功运行覆盖同一文件；其他日期保留。失败不会覆盖当天成功日报或选股名单，失败状态及原因写入最新汇总和执行记录。
 
-### 4. 验证安装
+默认股票池首次使用时从旧 `config/hold_stock.json` 迁移，原文件保留；之后只读写 `outputs/hold_stock.json`。独立输出目录不会自动复制正式股票池。本轮通过者按股票代码增量合并；新入选标记为 `new`，只在首次入选当天参与持股分析；手动标为 `watch` 或 `buy` 后才持续跟踪；再次入选保留人工成本、买入日期、状态与 `first_selected_at`，更新 `last_selected_at`。未再次入选的旧任务及原假设保留，零新增不清池，新提案被否决不自动删除旧任务。报告分别列出本轮入选、发布时持续池总量、新增、再次入选及保留旧任务。退出需显式管理操作或独立假设审查；短期预测转弱不自动删股。持股跟踪中的买入／卖出操作只维护本地记录，不向券商下单。
 
-```bash
-# 验证基础依赖
-python -c "import pandas, numpy, yfinance, akshare; print('基础依赖正常')"
+CLI `both` 顺序执行时从合并后的池读取股票：即使本轮零新增，只要旧任务仍在就继续持股分析。`select` 始终不调用预测，`hold` 不改池。历史记录缺少首次选中时间时不追溯猜测其加入日期。
 
-# 验证 AI 因子依赖（可选）
-python -c "import talib; print('TA-Lib 正常')" || echo "TA-Lib 未安装，AI 因子已禁用"
-```
+历史报告与按日文件继续保存在输出目录。个股预测是研究估计，以报告标明的完整日线收盘价为基准，新版持股预测其后5／20个交易日；旧五日档案的实际收益须到期结算后另行读取，刷新页面本身不执行结算。新版选股 JSON 增加 `hotspots`（每个热点关联审核后的 `selected_symbols`），个股 JSON 增加 `business_model` 和 `prediction_reason`。
 
----
-
-## 启动运行
-
-### 配置
-
-项目配置集中在 `config/unified_config.json`。首次使用需要复制示例文件：
+## 启动
 
 ```bash
-cp config/unified_config.json.example config/unified_config.json
-```
-添加tushare key 和 大模型key
-
-主要配置项：
-- **数据源**：设置主/备用数据源及其 Token（Tushare 需要）
-- **AI 模型**：配置 AI 分析所使用的模型端点
-- **分析参数**：价格过滤、股票数量限制等
-
-### 运行
-
-```bash
-# 确保虚拟环境已激活
-# ui界面
 python win_main.py
+python win_main.py --run-full-analysis --backend dsh
+python win_main.py --run-full-analysis --exit-after-analysis --backend dsh --output-dir outputs/full_run
 
-# 全分析模式（推荐）
-python main.py --mode both
-
-# 选股分析
-python main.py --mode select
-
-# 持仓分析
-python main.py --mode hold
-
-# 历史回测（最近 3 个月）
-python main.py --mode backtest
-
-# 指定日期回测
-python main.py --mode backtest --start-date 2025-01-01 --end-date 2025-06-01
+python main.py --mode select --backend dsh
+python main.py --mode hold --backend dsh
+python main.py --engine v2 --mode both --backend dsh
 ```
 
-### 运行流程
+后端只支持 **codex、claude、dsh**，沿用各 CLI 自己的登录、模型与推理强度。左侧“智能体配置”可分别分配选股四角色与预测四角色；“跟随默认”使用默认后端。选择用于下次研究，保存后重启保留；配置不含密钥。
 
-系统执行分为两个阶段：
+需要针对一次真实运行补正时，可用 `--resume-selection-run <原始 runs/selection-… 目录>`。桌面入口会启动顺序分析；命令行用于 `select` 或 `both`，不能用于单独 `hold`。续跑冻结原快照和研究截止时点，不采集另一批新闻；新目录记录来源与 SHA256，已完成阶段按当前规则重新校验。任何上游修正都会使其后的旧结果失效并真实重跑。原阶段文件不完整、内容变化、来源循环或身份不符都直接失败，不回退为新采集。
 
-1. **初始化 + 选股**：加载配置 → 初始化 AI 因子系统 → 动态选股
-2. **批量分析**：单线程收集股票数据 → 多线程并行 AI 分析 → 输出结果
+旧的 `--data-identity mock`、`--evidence-tier mock`、`--price-source mock`、`--agent-timeout` 和股票范围覆盖均不可使用。`industry`/`tracking` 兼容别名分别映射选股/预测，不启动旧量化。旧因子、量化回测和模拟运行入口停用。
 
----
+## 真实数据
 
-## 免责声明
+默认 Tushare，适配2000积分常用权限：交易日历、上市目录、指数日线、市场日线、复权因子及可获取的公司/财务信息。令牌来自 `TUSHARE_TOKEN` 或本机已有配置，不传入智能体。
 
-本系统仅用于研究学习，不构成投资建议。投资有风险，请谨慎决策。
+大盘阶段必须获得有效市场数据和最新新闻，任何必需类别缺失都失败。新闻使用新浪财经、同花顺等真实补充源，记录发布时间、采集时间、链接及原始响应；拒绝未来、过期和模拟资料。行情使用最新已发布的完整交易日日线，收盘发布窗口的日期差异会记录，不将盘中数据当完整日线。
 
-## 感谢支持
+个股阶段保留真实来源补充和缺口披露。未取得某项可选财务资料时记录缺失，不编造数值。数据 HTTP 请求有网络超时与限频；它们不构成智能体执行期限。CLI/API 自身的连接失败会明确显示，不把已经写出的中间结果当成功。
 
-![谢谢支持](weixin.jpg)
-联系方式: <panda.colour@qq.com>
+Tushare 遇到 HTTP 429、502、503、504 或临时连接/读取失败时，最多请求3次，间隔1秒、2秒。日志及来源记录保留 HTTP 状态和尝试次数，不记录令牌或服务端错误正文。认证、权限错误不自动重试；重试耗尽仍然报错，不生成替代行情。`HTTP 502` 表示请求链路返回网关错误，单凭该状态不能判断账户积分或令牌是否有效。
+
+## 安装与验证
+
+```bash
+python -m venv .venv
+pip install -r requirements.txt
+QT_QPA_PLATFORM=offscreen python -m pytest -q test
+```
+
+桌面依赖 PyQt6；真实运行需要已登录的智能体 CLI、可用的 Tushare 权限及网络。软件测试使用隔离的测试边界，不提供模拟生产入口。
+
+旧架构说明保留在 [docs/V2_ARCHITECTURE.md](docs/V2_ARCHITECTURE.md) 供追溯；当前按钮流程、数据与输出约定以本文件为准。
+
+选股报告按「生产输入｜当前热点｜消费输出」展示注意力和产业推演，再展示下一热点、股票的热点端归属、选择理由与季度情景。移除“本轮观察结果”统计；旧报告缺字段如实提示，不自动补造。社交平台失败保留源审计，不用模拟数据；每个主题只声明实际引用的新闻/社交覆盖。
+
+
+## 名单操作与周末复盘
+
+持股分析每行提供「观察」「买入」：观察保存 `cost=0`、`purchase_date=""`、`buy_flag="watch"`；买入填写实际正数成本和买入日期后保存 `buy`。取消不写入。已买入转观察会提示清空成本和日期。原始入池日期、热点、生产/消费端和首次假设保留，另记跟踪起点与本次状态操作时间。新入选状态为空（兼容旧 `new`），隔天退出持股分析范围，历史文件仍保留；buy/watch 再次入选保持原状态和首次日期。sell 立即退出分析，再次入选时旧周期归档至 `tracking_history`，清空状态、成本、买入和观察起点，更新本轮入池日期与热点来源，按首次入选处理。
+
+「持股跟踪」仅列出 watch/buy，是纯行情计算页，不调用智能体。点击「刷新行情」后台获取 Tushare 最新完整日线，显示行情日期与来源。buy 按实际每股成本计算价差和收益率；点击「观察」时获取并保存 `watch_price`、`watch_started_at`、`watch_quote_date` 和 `watch_quote_source`，watch 使用保存的观察价计算同样的价差/收益率，不回查历史行情反推基准。watch 行的「更新观察点」重新获取行情并更新价格和操作日期，即时从 0% 重新计算；实际成本和买入日期保持 0/空。旧记录没有观察价时显示缺失，需手动更新。取价失败、取消或取价期间记录变化不覆盖原观察点。行情仍为最新完整收盘，行情日期与操作时间分别记录。两者均为未复权价格变化，不含分红、费用；未登记股数，因此不合计账户总盈亏。每行「修改」可选择 sell/buy/watch，保存后与持股分析同步；这只登记状态，不执行交易。
+
+每次持股分析新增「入池以来的变化」：读取首次假设及历史个股报告，核验是否沿原生产/消费逻辑演变，列出支持、偏离和待验证信号。没有原始档案时标未知；入池后没有完整交易日时，不把此前行情算作入池后表现。
+
+新的 Agent 主情景区间**总宽度**一周不超过5个百分点、一月不超过12个百分点。例如周 `-2%～+3%` 合规，`-5%～+5%` 不合规。超限要求 Agent 重新研究，不能裁剪区间；无法支持精度时点与区间均不输出并说明缺口。独立量化基线的真实波动尺度不裁剪，旧报告保持原值。
+
+「选股分析」页点击「周末复盘」手动运行，使用当前默认 codex/claude/dsh 智能体；「最近复盘」查看结果。也可执行 `.venv/bin/python main.py --mode review`。复盘比较原始周/月预测和真实到期复权收盘收益，展示误差、区间与方向命中；未到期不评分，缺数据报错，事后生成和交易日不一致记录排除。同一预测的汇总副本不重复计数。模型只总结有出处的经验、调整建议和下轮验证条件，不改写过去预测或自动修改源码、执行交易。
+
+每次复盘先清理报告，再读取保留历史并采集真实数据。按执行时上海日期向前一个自然月（包含边界日期）：选股每周只留周一最后一份；个股本周全部保留，之前各周只留周一最后一份；超过一个月删除。缺少周一报告的周不拿其他日期替代。日报 JSON/Markdown、运行报告和历史副本一并处理，保留股票池、首次入池假设、原始证据、图表和复盘经验。删除清单在 `outputs/复盘/cleanup/`，无法确认的文件跳过并记录，清理失败即停止复盘；复盘统计只代表清理后保留的样本。
+
+报告保存在 `outputs/复盘/YYYY-MM-DD.json/.md` 和 `latest.json/.md`，原始输入与不可变报告保存在日期运行目录。有效经验存入 `outputs/review_feedback.json`；下一轮选股和持股将核验其源文件哈希、真实身份和实际完成时间，再载入 prompt。失败或空经验不覆盖已有经验。复盘是人工按钮触发，不新增后台定时任务；样本不足不会宣称精度已经提高。

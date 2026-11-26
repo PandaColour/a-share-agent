@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""评估相关端口（仅签名；存储实现归 R-012）。"""
+"""评估 / 历史统计相关端口（仅签名；实现归 R-011/R-012）。"""
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Mapping, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from src.research.contracts.history import HistoryEvidence
 
 
 @runtime_checkable
@@ -30,4 +33,24 @@ class EvaluationStatsPort(Protocol):
         as_of: str | None = None,
     ) -> Mapping[str, Any]:
         """返回分组统计快照（口径由实现方定义）。"""
+        ...
+
+
+@runtime_checkable
+class HistoryStatsPort(Protocol):
+    """
+    历史统计证据端口（CAP-11）。
+
+    实现方必须保证 advantage_proven 恒为 False（DEC-11-05）；
+    可审计交易优势由 R-012 结算后产出，本端口只提供样本/案例/版本。
+    """
+
+    def get_evidence(
+        self,
+        *,
+        symbol: str,
+        as_of: str,
+        context: Mapping[str, Any] | None = None,
+    ) -> "HistoryEvidence":
+        """返回可追溯历史证据；任意路径 advantage_proven is False。"""
         ...

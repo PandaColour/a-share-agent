@@ -21,6 +21,15 @@ SCHEMA_FORECAST_REPORT = "research.forecast_report.v1"
 SCHEMA_INDUSTRY_THESIS = "research.industry_thesis.v1"
 SCHEMA_STOCK_CANDIDATE = "research.stock_candidate.v1"
 SCHEMA_DECISION = "research.decision.v1"
+SCHEMA_FEATURE_VECTOR = "research.feature_vector.v1"
+SCHEMA_HISTORICAL_CASE = "research.historical_case.v1"
+
+# 历史特征/统计版本默认值（CAP-11 / R-011；变更公式须递增）
+DEFAULT_FEATURE_VERSION = "histfeat-0.1.0"
+DEFAULT_STATS_VERSION = "histstat-0.1.0"
+
+# 特征维缺失哨兵（可解释检索；不得填假中性）
+FEATURE_MISSING = "missing"
 
 
 class AgentResultStatus(str, Enum):

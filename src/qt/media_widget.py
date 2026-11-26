@@ -103,8 +103,8 @@ class MediaWidget(QWidget):
 
         # 说明文字
         info_label = QLabel(
-            "💡 提示：选择包含 holdings_analysis.csv 和 analysis_summary.csv 的目录\n"
-            "通常是 outputs/YYYYMMDD_HHMMSS/ 格式的目录"
+            "💡 选择包含 full_analysis.json 的多智能体分析目录。\n"
+            "文案基于真实研究报告生成，保留监控与预测的区别；历史 CSV 仍可读取。"
         )
         info_label.setStyleSheet("color: #666666; padding: 5px; font-size: 11px;")
         config_layout.addWidget(info_label)
@@ -190,6 +190,10 @@ class MediaWidget(QWidget):
             self.dir_input.setText(directory)
             self.generate_btn.setEnabled(True)
             self.append_output(f"📁 已选择目录: {directory}")
+
+            if os.path.exists(os.path.join(directory, 'full_analysis.json')):
+                self.append_output('✅ 找到多智能体研究报告 full_analysis.json')
+                return
 
             # 检查目录中是否存在必需文件
             holdings_csv = os.path.join(directory, "holdings_analysis.csv")

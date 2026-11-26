@@ -13,3 +13,10 @@ cvxpy>=1.8.1
 matplotlib>=3.10.8
 seaborn>=0.13.2
 psutil>=7.2.2
+
+# Official disclosure PDF text extraction
+pypdf>=5,<7
+
+# Editable self-media Word export
+python-docx>=1.2,<2
+Pillow>=10

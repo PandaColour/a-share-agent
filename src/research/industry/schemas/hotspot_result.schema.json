@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.hotspot_result.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "task_id",
+    "as_of",
+    "snapshot_id",
+    "industry",
+    "change_reason",
+    "entity_support",
+    "demand_class",
+    "expected_duration",
+    "evidence",
+    "uncertainty",
+    "missing_information",
+    "status",
+    "data_identity"
+  ],
+  "properties": {
+    "schema": { "type": "string", "const": "research.hotspot_result.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "as_of": { "type": "string", "minLength": 1 },
+    "snapshot_id": { "type": "string", "minLength": 1 },
+    "industry": { "type": "string", "minLength": 1 },
+    "change_reason": { "type": "string" },
+    "entity_support": { "type": "boolean" },
+    "demand_class": {
+      "type": "string",
+      "enum": [
+        "REAL_DEMAND_GROWTH",
+        "PRODUCTION_INVESTMENT_GROWTH",
+        "CONCEPT_SPECULATION"
+      ]
+    },
+    "expected_duration": { "type": "string" },
+    "evidence": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "uncertainty": { "type": "string" },
+    "missing_information": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["SUCCESS", "UNCERTAIN", "FAILURE"]
+    },
+    "data_identity": {
+      "type": "string",
+      "enum": ["mock", "real"]
+    },
+    "validation_notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

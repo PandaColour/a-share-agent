@@ -130,6 +130,22 @@ class FakePopen:
                 (task_hint / "result.json").write_text(
                     json.dumps(payload), encoding="utf-8"
                 )
+                # Model responses now carry the JSON envelope; files alone are
+                # deliberately insufficient to complete a turn.
+                envelope = json.dumps(dict(status='success', payload=payload,
+                    **{key: payload[key] for key in ('task_id', 'snapshot_id', 'as_of')}))
+                backend = Path(cmd[0]).stem
+                sessions = [json.loads(line) for line in lines if line.startswith('{')]
+                session = next((item.get('session_id') or item.get('thread_id') for item in sessions
+                                if item.get('session_id') or item.get('thread_id')), 'test-session')
+                if backend == 'codex':
+                    lines = [json.dumps({'type':'thread.started','thread_id':session}),
+                             json.dumps({'type':'item.completed','item':{'type':'agent_message','text':envelope}})]
+                elif backend == 'claude':
+                    lines = [json.dumps({'type':'result','session_id':session,'result':envelope})]
+                else:
+                    lines = [json.dumps({'type':'final','sessionId':session,'text':envelope})]
+                self.stdout = FakeStdout([line+'\n' for line in lines])
 
     def poll(self):
         if self._terminated:
@@ -165,7 +181,7 @@ def _factory(*args, **kwargs):
 class TestPermissionPolicy(unittest.TestCase):
     def test_sc12_v2_default_argv_no_elevation(self):
         cfg = AgentPermissionConfig()
-        for backend in ("codex", "claude", "cursor"):
+        for backend in ("codex", "claude", "dsh"):
             profile = build_permission_profile(backend, config=cfg)
             cmd = build_v2_command(profile)
             assert_command_respects_profile(cmd, profile)
@@ -178,10 +194,10 @@ class TestPermissionPolicy(unittest.TestCase):
                 self.assertIn("workspace-write", joined)
             if backend == "claude":
                 self.assertIn("--permission-mode", cmd)
-                self.assertIn("default", cmd)
-            if backend == "cursor":
-                self.assertIn("--sandbox", cmd)
-                self.assertIn("enabled", cmd)
+                self.assertIn("acceptEdits", cmd)
+            if backend == "dsh":
+                self.assertIn("--profile", cmd)
+                self.assertIn("headless", cmd)
 
     def test_sc14_sc15_elevated_gate(self):
         cfg = AgentPermissionConfig()
@@ -244,7 +260,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
         return AgentRuntime(opts)
 
     def test_sc01_three_backends_success(self):
-        for backend in ("codex", "claude", "cursor"):
+        for backend in ("codex", "claude", "dsh"):
             with self.subTest(backend=backend):
                 FakePopen.instances = []
                 with tempfile.TemporaryDirectory() as td:
@@ -269,7 +285,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
                         ]
                     else:
                         FakePopen.script["lines"] = [
-                            '{"type":"result","session_id":"sess-cursor","result":"done"}\n',
+                            '{"type":"result","session_id":"sess-dsh","result":"done"}\n',
                         ]
                     rt = self._runtime()
                     result = rt.execute(task, message="hello")
@@ -313,10 +329,10 @@ class TestAgentRuntimeCore(unittest.TestCase):
             with mock.patch.object(
                 agent.agent_impl,
                 "run",
-                return_value=AgentRunResult("text", "s1", 0, None),
+                return_value=AgentRunResult('{"status":"success","payload":{"text":"text"}}', "s1", 0, None),
             ):
                 text = agent.send_message("hi")
-            self.assertEqual(text, "text")
+            self.assertEqual(text['payload']['text'], "text")
             self.assertEqual(agent.session_id, "s1")
 
     def test_sc05_nonzero_not_success(self):
@@ -338,7 +354,8 @@ class TestAgentRuntimeCore(unittest.TestCase):
             FakePopen.script["returncode"] = 0
             FakePopen.script["write_result"] = False
             FakePopen.script["lines"] = [
-                '{"type":"thread.started","thread_id":"s"}\n'
+                '{"type":"thread.started","thread_id":"s"}\n',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"{not-json"}}\n',
             ]
             rt = self._runtime()
             result = rt.execute(task, message="x")
@@ -347,7 +364,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
 
     def test_sc07_correlation_fields(self):
         with tempfile.TemporaryDirectory() as td:
-            task = _task(Path(td), "cursor")
+            task = _task(Path(td), "dsh")
             FakePopen.script["payload"] = {
                 "task_id": task.task_id,
                 "stock_code": task.stock_code,
@@ -385,11 +402,11 @@ class TestAgentRuntimeCore(unittest.TestCase):
             result = rt.execute(task, message="x")
             self.assertEqual(result.status, AgentResultStatus.SUCCESS)
             meta = json.loads((Path(task.output_dir) / "meta.json").read_text())
-            self.assertEqual(meta["permission_profile"]["permission_mode"], "default")
+            self.assertEqual(meta["permission_profile"]["permission_mode"], "acceptEdits")
             self.assertEqual(meta["permission_profile"]["elevated"], False)
             self.assertNotIn("bypassPermissions", " ".join(FakePopen.instances[-1].cmd))
             self.assertEqual(list(rt.describe_capabilities()["trading_tools"]), [])
-            self.assertEqual(before["permission_mode"], "default")
+            self.assertEqual(before["permission_mode"], "acceptEdits")
             if result.payload:
                 self.assertNotIn("permission_mode", result.payload)
                 self.assertNotIn("trading_enabled", result.payload)
@@ -419,7 +436,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
 
     def test_sc13_retry_keeps_safe_argv(self):
         with tempfile.TemporaryDirectory() as td:
-            task = _task(Path(td), "cursor")
+            task = _task(Path(td), "dsh")
             task = AgentTask(
                 task_id=task.task_id,
                 role=task.role,
@@ -427,7 +444,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
                 snapshot_id=task.snapshot_id,
                 output_dir=task.output_dir,
                 stock_code=task.stock_code,
-                agent_type="cursor",
+                agent_type="dsh",
                 timeout_seconds=2,
                 metadata={"max_retries": 1},
             )
@@ -588,7 +605,7 @@ class TestAgentRuntimeCore(unittest.TestCase):
 
     def test_sc04_metadata_fields(self):
         with tempfile.TemporaryDirectory() as td:
-            task = _task(Path(td), "cursor")
+            task = _task(Path(td), "dsh")
             FakePopen.script["payload"] = {
                 "task_id": task.task_id,
                 "stock_code": task.stock_code,

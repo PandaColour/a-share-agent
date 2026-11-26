@@ -1,0 +1,25 @@
+test_reject_missing_fields (test_forecast_evaluation.TestArchive.test_reject_missing_fields) ... ok
+test_sc_arch_01_full_roundtrip (test_forecast_evaluation.TestArchive.test_sc_arch_01_full_roundtrip) ... ok
+test_sc_arch_02_idempotent (test_forecast_evaluation.TestArchive.test_sc_arch_02_idempotent) ... ok
+test_cost_matches_engine_fields (test_forecast_evaluation.TestCostsAlign.test_cost_matches_engine_fields) ... ok
+test_advantage_evaluator (test_forecast_evaluation.TestMetricsAndLegacy.test_advantage_evaluator) ... ok
+test_sc_eval_02_and_legacy (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_eval_02_and_legacy) ... ok
+test_sc_eval_03_post_hoc_excluded (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_eval_03_post_hoc_excluded) ... ok
+test_sc_eval_04_replay_future_leak (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_eval_04_replay_future_leak) ... ok
+test_sc_eval_05_forward_pending (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_eval_05_forward_pending) ... ok
+test_sc_eval_07_market_state_groups (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_eval_07_market_state_groups) ... ok
+test_sc_legacy_01_no_reverse_decision (test_forecast_evaluation.TestMetricsAndLegacy.test_sc_legacy_01_no_reverse_decision) ... ok
+test_sc_dir_01_decision_vs_agent_conflict (test_forecast_evaluation.TestSettlement.test_sc_dir_01_decision_vs_agent_conflict) ... ok
+test_sc_eval_06_risk_bias_gold_and_unavailable (test_forecast_evaluation.TestSettlement.test_sc_eval_06_risk_bias_gold_and_unavailable) ... ok
+test_sc_settle_01_full_settle (test_forecast_evaluation.TestSettlement.test_sc_settle_01_full_settle) ... ok
+test_sc_settle_02_not_due (test_forecast_evaluation.TestSettlement.test_sc_settle_02_not_due) ... ok
+test_sc_settle_03_holiday_window (test_forecast_evaluation.TestSettlement.test_sc_settle_03_holiday_window) ... ok
+test_sc_settle_04_awaiting_data (test_forecast_evaluation.TestSettlement.test_sc_settle_04_awaiting_data) ... ok
+test_sc_settle_05_idempotent_after_fill (test_forecast_evaluation.TestSettlement.test_sc_settle_05_idempotent_after_fill) ... ok
+test_sc_settle_06_no_legacy_overwrite (test_forecast_evaluation.TestSettlement.test_sc_settle_06_no_legacy_overwrite) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.008s
+
+OK
+EXIT:0

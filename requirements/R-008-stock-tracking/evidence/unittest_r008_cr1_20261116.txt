@@ -1,0 +1,21 @@
+test_sc01_union_and_sources (test_r008_tracking.TestPoolInput.test_sc01_union_and_sources) ... ok
+test_sc02_same_snapshot_metadata (test_r008_tracking.TestTrackingWorkflow.test_sc02_same_snapshot_metadata) ... ok
+test_sc03_hold_readonly (test_r008_tracking.TestTrackingWorkflow.test_sc03_hold_readonly) ... ok
+test_sc04_price_dimensions_and_python_tool (test_r008_tracking.TestTrackingWorkflow.test_sc04_price_dimensions_and_python_tool) ... ok
+test_sc05_short_window (test_r008_tracking.TestTrackingWorkflow.test_sc05_short_window) ... ok
+test_sc06_event_four_dims_and_truncate (test_r008_tracking.TestTrackingWorkflow.test_sc06_event_four_dims_and_truncate) ... ok
+test_sc07_flow_vendor_and_degradation (test_r008_tracking.TestTrackingWorkflow.test_sc07_flow_vendor_and_degradation) ... ok
+test_sc08_missing_imbalance (test_r008_tracking.TestTrackingWorkflow.test_sc08_missing_imbalance) ... ok
+test_sc09_risk_challenges_bullish (test_r008_tracking.TestTrackingWorkflow.test_sc09_risk_challenges_bullish) ... ok
+test_sc10_market_missing_not_neutral_evidence (test_r008_tracking.TestTrackingWorkflow.test_sc10_market_missing_not_neutral_evidence) ... ok
+test_sc11_four_directions_and_no_trade (test_r008_tracking.TestTrackingWorkflow.test_sc11_four_directions_and_no_trade) ... ok
+test_sc12_forecast_three_scenarios (test_r008_tracking.TestTrackingWorkflow.test_sc12_forecast_three_scenarios) ... ok
+test_sc13_failed_agent_preserved (test_r008_tracking.TestTrackingWorkflow.test_sc13_failed_agent_preserved) ... ok
+test_sc14_conflict_not_majority_vote (test_r008_tracking.TestTrackingWorkflow.test_sc14_conflict_not_majority_vote) ... ok
+test_sc15_e2e_mock_marked (test_r008_tracking.TestTrackingWorkflow.test_sc15_e2e_mock_marked) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.041s
+
+OK
+EXIT:0

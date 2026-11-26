@@ -54,6 +54,9 @@ class CancellableProcess:
         if self.popen.poll() is not None:
             return
         self._killed = True
+        if isinstance(self.popen, subprocess.Popen):
+            from src.utils.process_tree import terminate_process_tree
+            terminate_process_tree(self.popen.pid)
         try:
             self.popen.terminate()
         except ProcessLookupError:

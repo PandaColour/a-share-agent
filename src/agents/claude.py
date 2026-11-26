@@ -1,17 +1,7 @@
 import json
-import subprocess
 import sys
 
-from ._result import AgentRunResult
-from ._cli import executable_name
 
-
-CLAUDE_BASE_CMD = [
-    executable_name("claude"),
-    "--permission-mode", "bypassPermissions",
-    "--output-format=stream-json",
-    "--verbose",
-]
 
 
 def _extract_text(data, seen=None):
@@ -76,8 +66,9 @@ def parse_stream(json_line, stream_state):
             stream_state["assistant_text"] = text
     elif event_type == "result":
         text = _extract_text(data)
-        if text:
-            stream_state["result_text"] = text
+        stream_state["result_text"] = text
+        if data.get("is_error") is True:
+            stream_state["backend_error"] = text or "Claude backend returned result.is_error=true"
     elif event_type == "system":
         text = ""
     elif event_type in {"content_block_stop", "message_start", "message_delta", "message_stop", "user", "ping"}:
@@ -97,37 +88,6 @@ def parse_stream(json_line, stream_state):
 
 
 class ClaudeAgent:
-    def run(self, work_dir, message, system_prompt=None, session_id=None, add_dirs=None):
-        cmd = CLAUDE_BASE_CMD.copy()
-        if session_id:
-            cmd.extend(["--resume", session_id])
-        if system_prompt:
-            cmd.extend(["--append-system-prompt", system_prompt])
-        for directory in add_dirs or []:
-            cmd.extend(["--add-dir", directory])
-        cmd.append("-p")
-
-        try:
-            process = subprocess.Popen(
-                cmd, cwd=work_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, encoding="utf-8", bufsize=1,
-            )
-            process.stdin.write(message)
-            process.stdin.close()
-            stream_state = {"session_id": session_id}
-            while True:
-                line = process.stdout.readline()
-                if not line and process.poll() is not None:
-                    break
-                if line:
-                    parse_stream(line, stream_state)
-            process.wait()
-            error = None if process.returncode == 0 else f"Claude exited with code {process.returncode}"
-            text = (
-                stream_state.get("result_text")
-                or "".join(stream_state.get("delta_parts", []))
-                or stream_state.get("assistant_text", "")
-            )
-            return AgentRunResult(text, stream_state["session_id"], process.returncode, error)
-        except Exception as error:
-            return AgentRunResult("", session_id, -1, str(error))
+    def run(self, work_dir=None, message='', system_prompt=None, session_id=None, add_dirs=None):
+        from .conversation import run_conversation
+        return run_conversation('claude', work_dir, message, system_prompt, session_id, add_dirs)

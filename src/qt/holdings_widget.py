@@ -1,579 +1,250 @@
-# -*- coding: utf-8 -*-
-"""
-持股跟踪模块 - 显示持仓股票的实时状态
-"""
-import os
-from datetime import datetime
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-                             QTableWidget, QTableWidgetItem, QGroupBox, QLabel,
-                             QHeaderView, QMessageBox)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
-import akshare as ak
-from src.utils.trading_calendar import trading_calendar, calculate_position_metrics
-from src.utils.hold_stock_io import (
-    BUY_STATUS,
-    SELL_STATUS,
-    load_hold_stocks,
-    normalize_buy_flag,
-    update_stock_in_hold_config,
-)
+"""持股跟踪：真实行情、算术收益和人工状态登记，不启动 Agent。"""
+from PyQt6.QtCore import QDate, QThread, pyqtSignal
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
+    QTableWidget, QTableWidgetItem, QHeaderView, QDialog, QFormLayout, QComboBox,
+    QLineEdit, QDateEdit, QDialogButtonBox)
 
-def get_stock_current_price(symbol: str):
-    """获取股票当前价格"""
-    from datetime import datetime, timedelta
+from src.utils.hold_stock_io import (ensure_hold_stock_file, load_hold_stocks,
+    normalize_buy_flag, set_stock_tracking_status, _shanghai_datetime)
+from src.research.tracking_metrics import collect_tracking_metrics, calculate_tracking_metrics
+from src.qt.watch_point import record_watch_point
+from src.qt.report_repository import latest_holding_conclusion
 
-    try:
-        # 统一处理股票代码
-        if symbol.endswith(('.SZ', '.SH')):
-            code = symbol[:-3]
-        else:
-            code = symbol
+# Keep in-flight requests alive safely if their window is closed.
+_ACTIVE_WORKERS = set()
 
-        # 方法1: 尝试实时行情（优先）
-        try:
-            data = ak.stock_zh_a_spot_em()
-            stock_row = data[data['代码'] == code]
-            if not stock_row.empty:
-                price = float(stock_row.iloc[0]['最新价'])
-                print(f"实时行情获取成功: {symbol} = {price}")
-                return price
-        except Exception as e:
-            print(f"实时行情获取失败: {e}")
 
-        # 方法2: 使用历史数据（获取到今天的数据）
-        try:
-            # 计算日期范围：从30天前到今天
-            end_date = datetime.now().strftime('%Y%m%d')
-            start_date = (datetime.now() - timedelta(days=30)).strftime('%Y%m%d')
+class TrackingStatusDialog(QDialog):
+    def __init__(self, stock, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"修改跟踪 · {stock['symbol']} {stock.get('name', '')}")
+        self.setMinimumWidth(440)
+        layout=QFormLayout(self)
+        self.status_input=QComboBox()
+        for caption,value in [('观察 watch','watch'),('已买入 buy','buy'),('卖出/退出 sell','sell')]:
+            self.status_input.addItem(caption,value)
+        index=self.status_input.findData(normalize_buy_flag(stock.get('buy_flag')))
+        self.status_input.setCurrentIndex(max(0,index))
+        self.cost_input=QLineEdit(str(stock.get('cost','')) if stock.get('buy_flag')=='buy' else '')
+        self.cost_input.setPlaceholderText('实际每股成本，不自动采用行情价')
+        today=QDate.fromString(_shanghai_datetime().date().isoformat(),'yyyy-MM-dd')
+        self.date_input=QDateEdit(today)
+        previous=QDate.fromString(stock.get('purchase_date',''),'yyyy-MM-dd')
+        if previous.isValid(): self.date_input.setDate(previous)
+        self.date_input.setMaximumDate(today)
+        self.date_input.setDisplayFormat('yyyy-MM-dd')
+        self.date_input.setCalendarPopup(True)
+        layout.addRow('状态',self.status_input)
+        layout.addRow('实际成本（元/股）',self.cost_input)
+        layout.addRow('买入日期',self.date_input)
+        note=QLabel('保存观察时重新获取行情并记录观察点；实际成本和买入日期清空。\n转为 sell 后退出本页及持股分析。这里只登记状态，不执行证券交易。')
+        note.setWordWrap(True); layout.addRow(note)
+        self.error_label=QLabel(); layout.addRow(self.error_label)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText('保存')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('取消')
+        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+        self.status_input.currentIndexChanged.connect(self._toggle)
+        self._toggle()
 
-            data = ak.stock_zh_a_hist(symbol=code, period="daily", start_date=start_date, end_date=end_date)
-            if not data.empty:
-                price = float(data.iloc[-1]['收盘'])
-                latest_date = data.iloc[-1]['日期']
-                print(f"历史数据获取成功: {symbol} = {price} (日期: {latest_date})")
-                return price
-        except Exception as e:
-            print(f"历史数据获取失败: {e}")
+    def _toggle(self):
+        buy=self.status_input.currentData()=='buy'
+        self.cost_input.setEnabled(buy); self.date_input.setEnabled(buy)
 
-        # 方法3: 尝试单只股票历史数据（另一种接口）
-        try:
-            # 使用更近期的数据
-            end_date = datetime.now().strftime('%Y-%m-%d')
-            start_date = (datetime.now() - timedelta(days=10)).strftime('%Y-%m-%d')
+    def values(self):
+        import math
+        status=self.status_input.currentData()
+        if status!='buy': return status,None,None
+        cost=float(self.cost_input.text())
+        if not math.isfinite(cost) or cost<=0:
+            raise ValueError('实际成本必须为大于零的有限数值')
+        return status,cost,self.date_input.date().toString('yyyy-MM-dd')
 
-            data = ak.stock_zh_a_daily(symbol=f"sh{code}" if symbol.endswith('.SH') else f"sz{code}",
-                                      start_date=start_date, end_date=end_date)
-            if not data.empty:
-                price = float(data.iloc[-1]['close'])
-                print(f"单只股票数据获取成功: {symbol} = {price}")
-                return price
-        except Exception as e:
-            print(f"单只股票数据获取失败: {e}")
+    def accept(self):
+        try: self.values()
+        except (ValueError,TypeError) as exc:
+            self.error_label.setText(str(exc)); return
+        super().accept()
 
-        print(f"所有方法都失败了: {symbol}")
 
-    except Exception as e:
-        print(f"获取股票 {symbol} 价格失败: {e}")
+class QuoteWorker(QThread):
+    ready=pyqtSignal(list)
+    def __init__(self, rows):
+        super().__init__()
+        self.rows=rows
+    def run(self):
+        self.ready.emit(collect_tracking_metrics(self.rows))
 
-    return None
+
+def _release_worker(worker):
+    _ACTIVE_WORKERS.discard(worker)
+    worker.deleteLater()
 
 
 class HoldingsWidget(QWidget):
-    """持股跟踪模块"""
+    pool_changed=pyqtSignal()
 
-    def __init__(self):
+    def __init__(self, output_dir=None):
         super().__init__()
-        self.init_ui()
-        # 不在启动时自动刷新，用户需要手动点击刷新按钮
-
-    def init_ui(self):
-        """初始化UI"""
-        layout = QVBoxLayout()
-
-        # 标题和工具栏
-        header_layout = QHBoxLayout()
-
-        title_label = QLabel("持股跟踪")
-        title_font = QFont()
-        title_font.setPointSize(14)
-        title_font.setBold(True)
-        title_label.setFont(title_font)
-        header_layout.addWidget(title_label)
-
-        header_layout.addStretch()
-
-        # 刷新按钮
-        self.refresh_btn = QPushButton("刷新")
-        self.refresh_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2196F3;
-                color: white;
-                border-radius: 3px;
-                padding: 5px 15px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #0b7dda;
-            }
-            QPushButton:disabled {
-                background-color: #cccccc;
-                color: #666666;
-            }
-        """)
-        self.refresh_btn.clicked.connect(self.refresh_holdings)
-        header_layout.addWidget(self.refresh_btn)
-
-        layout.addLayout(header_layout)
-
-        # 持仓表格
-        holdings_group = QGroupBox("持仓列表")
-        holdings_layout = QVBoxLayout()
-
-        self.holdings_table = QTableWidget()
-        self.holdings_table.setColumnCount(11)
-        self.holdings_table.setHorizontalHeaderLabels([
-            "股票代码", "股票名称", "买入日期", "持股天数", "成本价", "当前价",
-            "盈亏", "日均盈利", "风险提示", "状态", "操作"
-        ])
-
-        # 设置表格样式
-        self.holdings_table.setStyleSheet("""
-            QTableWidget {
-                border: 1px solid #ddd;
-                gridline-color: #ddd;
-                background-color: white;
-            }
-            QTableWidget::item {
-                padding: 5px;
-            }
-            QHeaderView::section {
-                background-color: #f0f0f0;
-                padding: 5px;
-                border: 1px solid #ddd;
-                font-weight: bold;
-            }
-        """)
-
-        # 设置列宽 - 允许用户手动调整
-        header = self.holdings_table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)  # 所有列都可以手动调整
-
-        # 设置初始列宽
-        self.holdings_table.setColumnWidth(0, 100)  # 股票代码
-        self.holdings_table.setColumnWidth(1, 100)  # 股票名称
-        self.holdings_table.setColumnWidth(2, 100)  # 买入日期
-        self.holdings_table.setColumnWidth(3, 80)   # 持股天数
-        self.holdings_table.setColumnWidth(4, 80)   # 成本价
-        self.holdings_table.setColumnWidth(5, 80)   # 当前价
-        self.holdings_table.setColumnWidth(6, 120)  # 盈亏
-        self.holdings_table.setColumnWidth(7, 90)   # 日均盈利
-        self.holdings_table.setColumnWidth(8, 200)  # 风险提示
-        self.holdings_table.setColumnWidth(9, 80)   # 状态
-        self.holdings_table.setColumnWidth(10, 80)  # 操作
-
-        # 禁止编辑
+        self.hold_stock_path=ensure_hold_stock_file(output_dir)
+        self._worker=None
+        self._generation=0
+        self._loaded_rows=None
+        self._cache={}
+        layout=QVBoxLayout(self)
+        header=QHBoxLayout()
+        title=QLabel('持股跟踪');title.setStyleSheet('font-size:24px;font-weight:600;color:#203c4c')
+        header.addWidget(title);header.addStretch()
+        self.refresh_btn=QPushButton('刷新行情');self.refresh_btn.clicked.connect(self.refresh_holdings)
+        header.addWidget(self.refresh_btn);layout.addLayout(header)
+        hint=QLabel('只显示 watch / buy · 观察涨跌与实际持仓盈亏分开计算 · 最新完整收盘行情')
+        hint.setWordWrap(True);layout.addWidget(hint)
+        self.holdings_table=QTableWidget(0,12)
+        self.holdings_table.setHorizontalHeaderLabels(['股票代码','股票名称','买入/观察日期','天数（日历）',
+            '成本/观察基准','最新收盘','每股价差（元）','涨跌幅','行情与计算说明','状态','操作','最新结论'])
         self.holdings_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.holdings_table.verticalHeader().setVisible(False)
+        self.holdings_table.setWordWrap(False)
+        self.holdings_table.setStyleSheet('QTableWidget{background:white;gridline-color:#e1e7ec;} QHeaderView::section{background:#edf3f7;padding:8px;border:1px solid #e1e7ec;}')
+        header=self.holdings_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for i,width in enumerate([112,100,125,100,125,110,120,100,300,90,210]):
+            self.holdings_table.setColumnWidth(i,width)
+        self.holdings_table.setColumnWidth(11,180)
+        header.moveSection(11,2)
+        layout.addWidget(self.holdings_table,1)
+        stats=QHBoxLayout();self.total_label=QLabel();self.profit_label=QLabel('收益以每股价差与涨跌幅展示（未登记股数）')
+        stats.addWidget(self.total_label);stats.addStretch();stats.addWidget(self.profit_label);layout.addLayout(stats)
+        self.status_label=QLabel();self.status_label.setWordWrap(True);layout.addWidget(self.status_label)
+        self.reload_pool()
 
-        holdings_layout.addWidget(self.holdings_table)
-        holdings_group.setLayout(holdings_layout)
-        layout.addWidget(holdings_group)
-
-        # 统计信息
-        stats_layout = QHBoxLayout()
-
-        self.total_label = QLabel("总持仓: 0")
-        self.total_label.setStyleSheet("font-size: 12pt; padding: 5px;")
-        stats_layout.addWidget(self.total_label)
-
-        stats_layout.addStretch()
-
-        self.profit_label = QLabel("总盈亏: --")
-        self.profit_label.setStyleSheet("font-size: 12pt; font-weight: bold; padding: 5px;")
-        stats_layout.addWidget(self.profit_label)
-
-        layout.addLayout(stats_layout)
-
-        # 状态栏
-        self.status_label = QLabel("就绪 - 点击刷新按钮获取最新数据")
-        self.status_label.setStyleSheet("color: #666666; padding: 5px;")
-        layout.addWidget(self.status_label)
-
-        self.setLayout(layout)
+    def reload_pool(self):
+        """Immediate local refresh; preserve quotes only for unchanged records."""
+        try:
+            rows=load_hold_stocks(self.hold_stock_path)
+            if rows != self._loaded_rows:
+                self._generation+=1
+                self._loaded_rows=rows
+            shown=[]
+            for row in rows:
+                if normalize_buy_flag(row.get('buy_flag')) not in {'buy','watch'}: continue
+                cached=self._cache.get(row['symbol'])
+                shown.append(cached[1] if cached and cached[0]==row else calculate_tracking_metrics(row))
+            self.update_holdings_table(shown)
+            self.status_label.setText('正在获取真实收盘行情并计算…' if self._worker else '名单已加载；点击刷新行情计算收益。')
+        except (OSError,ValueError,TypeError) as exc:
+            self.status_label.setText(f'读取股票池失败：{exc}')
 
     def refresh_holdings(self):
-        """刷新持仓数据（同步方式）"""
-        self.refresh_btn.setEnabled(False)
-        self.status_label.setText("正在刷新...")
-        self.status_label.setStyleSheet("color: #FF9800; padding: 5px;")
-
-        # 直接在主线程中处理，避免线程问题
+        if self._worker is not None: return
+        self.reload_pool()
         try:
-            # 加载持仓配置
-            hold_stocks = load_hold_stocks()
+            rows=[r for r in load_hold_stocks(self.hold_stock_path) if normalize_buy_flag(r.get('buy_flag')) in {'buy','watch'}]
+        except (OSError,ValueError) as exc:
+            self.status_label.setText(f'读取失败：{exc}'); return
+        if not rows:
+            self.status_label.setText('暂无 watch / buy 股票，请在持股分析中登记。'); return
+        self.refresh_btn.setEnabled(False)
+        for i in range(self.holdings_table.rowCount()): self.holdings_table.cellWidget(i,10).setEnabled(False)
+        self.status_label.setText('正在获取真实收盘行情并计算…')
+        generation=self._generation
+        worker=QuoteWorker(rows);self._worker=worker;_ACTIVE_WORKERS.add(worker)
+        worker.ready.connect(lambda result:self._received(result,rows,generation))
+        worker.finished.connect(self._finished)
+        worker.finished.connect(lambda:_release_worker(worker))
+        worker.start()
 
-            if not hold_stocks:
-                self.show_error("未找到持仓配置或配置为空")
-                self.refresh_btn.setEnabled(True)
-                return
+    def _received(self, result, originals, generation):
+        if generation!=self._generation: return
+        self._cache={row['symbol']:(original,row) for original,row in zip(originals,result)}
+        self.update_holdings_table(result)
+        errors=sum('失败' in row.get('note','') or row.get('current_price') is None for row in result)
+        self.status_label.setText(f'刷新完成：{len(result)} 只，行情失败 {errors} 只。收盘日期见每行说明。')
 
-            # 处理每只股票的数据
-            processed_stocks = []
-            for stock in hold_stocks:
-                # 复制原始数据
-                processed_stock = stock.copy()
-
-                # 获取当前价格
-                symbol = processed_stock.get('symbol', '')
-                current_price = get_stock_current_price(symbol)
-
-                if current_price is None:
-                    current_price = processed_stock.get('cost', 0.0)
-                    print(f"使用成本价作为当前价格: {symbol}")
-
-                processed_stock['current_price'] = current_price
-
-                # 计算持仓指标
-                cost = processed_stock.get('cost', 0.0)
-                purchase_date_str = processed_stock.get('purchase_date', '')
-
-                if purchase_date_str:
-                    try:
-                        purchase_date = datetime.strptime(purchase_date_str, '%Y-%m-%d')
-                    except ValueError:
-                        purchase_date = datetime.now()
-                else:
-                    purchase_date = datetime.now()
-
-                # 使用统一的方法计算所有持仓指标
-                metrics = calculate_position_metrics(
-                    cost_price=cost,
-                    current_price=current_price,
-                    purchase_date=purchase_date
-                )
-
-                # 将计算结果更新到股票数据中，但过滤掉不需要显示的datetime对象
-                display_metrics = {k: v for k, v in metrics.items() if k not in ['purchase_date', 'current_date']}
-                processed_stock.update(display_metrics)
-                processed_stocks.append(processed_stock)
-
-            # 更新表格
-            self.update_holdings_table(processed_stocks)
-
-        except Exception as e:
-            self.show_error(f"刷新失败: {str(e)}")
-        finally:
-            self.refresh_btn.setEnabled(True)
+    def _finished(self):
+        self._worker=None;self.refresh_btn.setEnabled(True)
+        for i in range(self.holdings_table.rowCount()): self.holdings_table.cellWidget(i,10).setEnabled(True)
 
     def update_holdings_table(self, holdings):
-        """更新持仓表格"""
+        holdings=[r for r in holdings if normalize_buy_flag(r.get('buy_flag')) in {'buy','watch'}]
+        for index in range(self.holdings_table.rowCount()):
+            button=self.holdings_table.cellWidget(index,10)
+            if button is not None:
+                button.hide()
+                self.holdings_table.removeCellWidget(index,10)
+        self.holdings_table.clearContents()
         self.holdings_table.setRowCount(len(holdings))
-
-        total_profit = 0.0
-
-        for row, stock in enumerate(holdings):
-            # 股票代码
-            symbol_item = QTableWidgetItem(stock.get('symbol', ''))
-            symbol_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.holdings_table.setItem(row, 0, symbol_item)
-
-            # 股票名称
-            name_item = QTableWidgetItem(stock.get('name', ''))
-            self.holdings_table.setItem(row, 1, name_item)
-
-            # 买入日期
-            date_item = QTableWidgetItem(stock.get('purchase_date', ''))
-            date_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.holdings_table.setItem(row, 2, date_item)
-
-            # 持股天数（交易日）
-            holding_days = stock.get('holding_days', 0)
-            days_item = QTableWidgetItem(f"{holding_days}天")
-            days_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.holdings_table.setItem(row, 3, days_item)
-
-            # 成本价
-            cost = stock.get('cost', 0.0)
-            cost_item = QTableWidgetItem(f"¥{cost:.2f}")
-            cost_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.holdings_table.setItem(row, 4, cost_item)
-
-            # 获取所有指标（现在都包含在stock中）
-            profit = stock.get('profit', 0.0)
-            profit_percent = stock.get('profit_percent', 0.0)
-            current_price = stock.get('current_price', cost)
-            avg_daily_profit = stock.get('avg_daily_profit', 0.0)
-            risk_warning = stock.get('risk_warning', '')
-
-            # 当前价
-            price_item = QTableWidgetItem(f"¥{current_price:.2f}")
-            price_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if current_price > cost:
-                price_item.setForeground(QColor(244, 67, 54))  # 红色
-            elif current_price < cost:
-                price_item.setForeground(QColor(76, 175, 80))  # 绿色
-            self.holdings_table.setItem(row, 5, price_item)
-
-            # 盈亏
-            profit_item = QTableWidgetItem(f"{profit:+.2f} ({profit_percent:+.2f}%)")
-            profit_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if profit > 0:
-                profit_item.setForeground(QColor(244, 67, 54))  # 红色
-            elif profit < 0:
-                profit_item.setForeground(QColor(76, 175, 80))  # 绿色
-            self.holdings_table.setItem(row, 6, profit_item)
-
-            # 平均日盈利
-            daily_profit_item = QTableWidgetItem(f"¥{avg_daily_profit:+.2f}")
-            daily_profit_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if avg_daily_profit > 0:
-                daily_profit_item.setForeground(QColor(244, 67, 54))  # 红色
-            elif avg_daily_profit < 0:
-                daily_profit_item.setForeground(QColor(76, 175, 80))  # 绿色
-            self.holdings_table.setItem(row, 7, daily_profit_item)
-
-            # 风险提示
-            risk_item = QTableWidgetItem(risk_warning)
-            risk_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if '[警告]' in risk_warning:
-                risk_item.setForeground(QColor(255, 87, 34))  # 深橙色警告
-            elif '[目标]' in risk_warning:
-                risk_item.setForeground(QColor(76, 175, 80))  # 绿色成功
-            elif '[错误]' in risk_warning:
-                risk_item.setForeground(QColor(244, 67, 54))  # 红色错误
-            self.holdings_table.setItem(row, 8, risk_item)
-
-            # 操作按钮
-            status = normalize_buy_flag(stock.get('buy_flag', BUY_STATUS))
-            status_item = QTableWidgetItem(self._status_label(status))
-            status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.holdings_table.setItem(row, 9, status_item)
-
-            is_holding = status == BUY_STATUS
-            operation_btn = QPushButton("卖出" if is_holding else "买入")
-            operation_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: %s;
-                    color: white;
-                    border-radius: 3px;
-                    padding: 5px 10px;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background-color: %s;
-                }
-            """ % (("#f44336", "#d32f2f") if is_holding else ("#4caf50", "#388e3c")))
-            operation_btn.clicked.connect(lambda checked, s=stock: self.handle_trade_action(s))
-            self.holdings_table.setCellWidget(row, 10, operation_btn)
-
-            # 累计总盈亏
-            total_profit += profit
-
-        # 更新统计信息
-        total_profit_percent = (total_profit / sum(stock.get('cost', 0.0) for stock in holdings) * 100) if holdings else 0
-        self.total_label.setText(f"总持仓: {len(holdings)}")
-        self.profit_label.setText(f"总盈亏: {total_profit:+.2f} ({total_profit_percent:+.2f}%)")
-
-        # 总盈亏颜色
-        if total_profit > 0:
-            self.profit_label.setStyleSheet("font-size: 12pt; font-weight: bold; padding: 5px; color: #F44336;")
-        elif total_profit < 0:
-            self.profit_label.setStyleSheet("font-size: 12pt; font-weight: bold; padding: 5px; color: #4CAF50;")
-        else:
-            self.profit_label.setStyleSheet("font-size: 12pt; font-weight: bold; padding: 5px; color: #666666;")
-
-        # 更新状态
-        self.status_label.setText(f"刷新完成 - {datetime.now().strftime('%H:%M:%S')}")
-        self.status_label.setStyleSheet("color: #4CAF50; padding: 5px;")
-
-    def show_error(self, error_msg):
-        """显示错误"""
-        QMessageBox.warning(self, "错误", error_msg)
-        self.status_label.setText("刷新失败")
-        self.status_label.setStyleSheet("color: #f44336; padding: 5px;")
+        for i,stock in enumerate(holdings):
+            status=normalize_buy_flag(stock.get('buy_flag'))
+            price=stock.get('current_price');base=stock.get('baseline_price')
+            profit=stock.get('profit');pct=stock.get('profit_percent');days=stock.get('holding_days')
+            description=' · '.join(filter(None,[stock.get('quote_date'),stock.get('quote_source'),stock.get('note')]))
+            values=[stock['symbol'],stock.get('name',''),stock.get('start_date') or '—',
+                str(days) if days is not None else '—',f'{base:.2f}' if base is not None else '—',
+                f'{price:.2f}' if price is not None else '行情缺失',f'{profit:+.2f}' if profit is not None else '—',
+                f'{pct:+.2f}%' if pct is not None else '—',description,'已买入' if status=='buy' else '观察']
+            for col,value in enumerate(values):
+                item=QTableWidgetItem(value);item.setToolTip(value)
+                if col in (6,7) and profit is not None: item.setForeground(QColor('#d43a3a' if profit>0 else '#16856b' if profit<0 else '#555555'))
+                self.holdings_table.setItem(i,col,item)
+            conclusion,detail=latest_holding_conclusion(self.hold_stock_path.parent,stock['symbol'])
+            conclusion_item=QTableWidgetItem(conclusion);conclusion_item.setToolTip(detail)
+            color={'下探等待':'#936300','上升买入':'#16856b','高点卖出':'#c43b3b'}.get(conclusion.split('\n')[0],'#666666')
+            conclusion_item.setForeground(QColor(color))
+            self.holdings_table.setItem(i,11,conclusion_item)
+            actions=QWidget();actions_layout=QHBoxLayout(actions);actions_layout.setContentsMargins(4,0,4,0)
+            button=QPushButton('修改');actions_layout.addWidget(button)
+            button.clicked.connect(lambda _,s=stock:self.handle_trade_action(s))
+            if status=='watch':
+                reset=QPushButton('更新观察点');actions_layout.addWidget(reset)
+                reset.clicked.connect(lambda _,s=stock:self.update_watch_point(s))
+            actions.setEnabled(self._worker is None)
+            self.holdings_table.setCellWidget(i,10,actions);self.holdings_table.setRowHeight(i,54)
+        buys=sum(normalize_buy_flag(r.get('buy_flag'))=='buy' for r in holdings)
+        self.total_label.setText(f'已买入 {buys} 只 · 观察 {len(holdings)-buys} 只')
 
     def handle_trade_action(self, stock):
-        """处理买入/卖出操作"""
-        symbol = stock.get('symbol', '')
-        name = stock.get('name', '')
-        status = normalize_buy_flag(stock.get('buy_flag', BUY_STATUS))
-        is_holding = status == BUY_STATUS
-
-        # 确认对话框
-        action_text = "卖出" if is_holding else "买入"
-        confirm = QMessageBox.question(
-            self,
-            f"{action_text}确认",
-            f"确定要{action_text} {name}({symbol}) 吗?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        )
-
-        if confirm != QMessageBox.StandardButton.Yes:
-            return
-
+        if self._worker is not None or not self.isEnabled(): return
+        dialog=TrackingStatusDialog(stock,self)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        if not self.isEnabled() or self._worker is not None: return
         try:
-            # 找到当前股票在表格中的行号
-            row = -1
-            for i in range(self.holdings_table.rowCount()):
-                if self.holdings_table.item(i, 0).text() == symbol:
-                    row = i
-                    break
-
-            if row == -1:
-                raise ValueError(f"未找到股票 {symbol} 在表格中的位置")
-
-            # 更新 hold_stock.json
-            if is_holding:
-                # 卖出：设置 buy_flag = sell
-                update_stock_in_hold_config(symbol, {'buy_flag': SELL_STATUS})
-                # 更新stock对象
-                stock['buy_flag'] = SELL_STATUS
-                success_msg = f"已标记 {name} 为卖出状态"
+            status,cost,day=dialog.values()
+            if status=='watch':
+                if not record_watch_point(self,stock['symbol'],self.hold_stock_path,
+                        can_save=lambda:self.isEnabled() and self._worker is None): return
+                self._cache_watch_point(stock['symbol'])
             else:
-                # 买入：设置 buy_flag = buy，更新日期和成本
-                current_price = stock.get('current_price', 0.0)
-                today = datetime.now().strftime('%Y-%m-%d')
-                updates = {
-                    'buy_flag': BUY_STATUS,
-                    'purchase_date': today,
-                    'cost': current_price
-                }
-                update_stock_in_hold_config(symbol, updates)
-                # 更新stock对象
-                stock.update(updates)
-                success_msg = f"已标记 {name} 为买入状态\n买入日期: {today}\n买入价格: ¥{current_price:.2f}"
+                set_stock_tracking_status(stock['symbol'],status,cost=cost,purchase_date=day,hold_stock_path=self.hold_stock_path)
+        except (OSError,ValueError,TypeError) as exc:
+            self.status_label.setText(f'保存失败：{exc}');return
+        self.reload_pool();self.pool_changed.emit()
+        self.status_label.setText(f"{stock['symbol']} 已更新为 {status}；这里只登记状态。")
 
-            # 立即更新当前行的按钮状态
-            self.update_row_button(row, stock)
+    def update_watch_point(self,stock):
+        try:
+            saved=record_watch_point(self,stock['symbol'],self.hold_stock_path,watch_only=True,
+                can_save=lambda:self.isEnabled() and self._worker is None)
+            if not saved: return
+        except (OSError,ValueError,TypeError) as exc:
+            self.status_label.setText(f'观察点更新失败：{exc}');return
+        self._cache_watch_point(stock['symbol'])
+        self.reload_pool();self.pool_changed.emit()
+        self.status_label.setText(f"{stock['symbol']} 观察日期与价格已更新，收益从新观察点开始计算。")
 
-            # 如果是买入操作，需要重新计算持仓指标并更新显示
-            if not is_holding:  # 刚买入（原来是sell/watch，现在是buy）
-                # 重新计算指标
-                cost = stock.get('cost', 0.0)
-                current_price = stock.get('current_price', cost)
-                purchase_date_str = stock.get('purchase_date', '')
+    def _cache_watch_point(self,symbol):
+        row=next(r for r in load_hold_stocks(self.hold_stock_path) if r['symbol']==symbol)
+        quote={'price':row['watch_price'],'date':row['watch_quote_date'],'source':row['watch_quote_source']}
+        self._cache[symbol]=(row,calculate_tracking_metrics(row,quote))
 
-                if purchase_date_str:
-                    try:
-                        purchase_date = datetime.strptime(purchase_date_str, '%Y-%m-%d')
-                    except ValueError:
-                        purchase_date = datetime.now()
-                else:
-                    purchase_date = datetime.now()
+    def closeEvent(self,event):
+        self.shutdown()
+        super().closeEvent(event)
 
-                # 使用统一的方法计算所有持仓指标
-                metrics = calculate_position_metrics(
-                    cost_price=cost,
-                    current_price=current_price,
-                    purchase_date=purchase_date
-                )
-
-                # 更新stock数据
-                display_metrics = {k: v for k, v in metrics.items() if k not in ['purchase_date', 'current_date']}
-                stock.update(display_metrics)
-
-                # 更新表格中的数据显示
-                self.update_row_data(row, stock)
-
-            QMessageBox.information(self, "成功", success_msg)
-
-        except Exception as e:
-            QMessageBox.critical(self, "错误", f"操作失败: {str(e)}")
-
-    def update_row_button(self, row, stock):
-        """更新指定行的操作按钮"""
-        status = normalize_buy_flag(stock.get('buy_flag', BUY_STATUS))
-        is_holding = status == BUY_STATUS
-        operation_btn = QPushButton("卖出" if is_holding else "买入")
-        operation_btn.setStyleSheet("""
-            QPushButton {
-                background-color: %s;
-                color: white;
-                border-radius: 3px;
-                padding: 5px 10px;
-                font-size: 11px;
-            }
-            QPushButton:hover {
-                background-color: %s;
-            }
-        """ % (("#f44336", "#d32f2f") if is_holding else ("#4caf50", "#388e3c")))
-        operation_btn.clicked.connect(lambda checked, s=stock: self.handle_trade_action(s))
-        self.holdings_table.setCellWidget(row, 10, operation_btn)
-
-    def _status_label(self, status):
-        labels = {
-            BUY_STATUS: "持仓",
-            SELL_STATUS: "卖出",
-            "watch": "观察",
-        }
-        return labels.get(status, status)
-
-    def update_row_data(self, row, stock):
-        """更新指定行的数据显示"""
-        # 买入日期
-        date_item = QTableWidgetItem(stock.get('purchase_date', ''))
-        date_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.holdings_table.setItem(row, 2, date_item)
-
-        # 持股天数
-        holding_days = stock.get('holding_days', 0)
-        days_item = QTableWidgetItem(f"{holding_days}天")
-        days_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.holdings_table.setItem(row, 3, days_item)
-
-        # 成本价
-        cost = stock.get('cost', 0.0)
-        cost_item = QTableWidgetItem(f"¥{cost:.2f}")
-        cost_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.holdings_table.setItem(row, 4, cost_item)
-
-        # 获取指标
-        profit = stock.get('profit', 0.0)
-        profit_percent = stock.get('profit_percent', 0.0)
-        current_price = stock.get('current_price', cost)
-        avg_daily_profit = stock.get('avg_daily_profit', 0.0)
-        risk_warning = stock.get('risk_warning', '')
-
-        # 当前价
-        price_item = QTableWidgetItem(f"¥{current_price:.2f}")
-        price_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if current_price > cost:
-            price_item.setForeground(QColor(244, 67, 54))  # 红色
-        elif current_price < cost:
-            price_item.setForeground(QColor(76, 175, 80))  # 绿色
-        self.holdings_table.setItem(row, 5, price_item)
-
-        # 盈亏
-        profit_item = QTableWidgetItem(f"{profit:+.2f} ({profit_percent:+.2f}%)")
-        profit_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if profit > 0:
-            profit_item.setForeground(QColor(244, 67, 54))  # 红色
-        elif profit < 0:
-            profit_item.setForeground(QColor(76, 175, 80))  # 绿色
-        self.holdings_table.setItem(row, 6, profit_item)
-
-        # 平均日盈利
-        daily_profit_item = QTableWidgetItem(f"¥{avg_daily_profit:+.2f}")
-        daily_profit_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if avg_daily_profit > 0:
-            daily_profit_item.setForeground(QColor(244, 67, 54))  # 红色
-        elif avg_daily_profit < 0:
-            daily_profit_item.setForeground(QColor(76, 175, 80))  # 绿色
-        self.holdings_table.setItem(row, 7, daily_profit_item)
-
-        # 风险提示
-        risk_item = QTableWidgetItem(risk_warning)
-        risk_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        if '[警告]' in risk_warning:
-            risk_item.setForeground(QColor(255, 87, 34))  # 深橙色警告
-        elif '[目标]' in risk_warning:
-            risk_item.setForeground(QColor(76, 175, 80))  # 绿色成功
-        elif '[错误]' in risk_warning:
-            risk_item.setForeground(QColor(244, 67, 54))  # 红色错误
-        self.holdings_table.setItem(row, 8, risk_item)
-
-        # 状态
-        status = normalize_buy_flag(stock.get('buy_flag', BUY_STATUS))
-        status_item = QTableWidgetItem(self._status_label(status))
-        status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.holdings_table.setItem(row, 9, status_item)
+    def shutdown(self):
+        if self._worker is not None:
+            self._worker.ready.disconnect()
+            self._worker.finished.disconnect(self._finished)
+            self._worker=None

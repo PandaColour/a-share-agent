@@ -1,0 +1,169 @@
+{
+  "_meta": {
+    "mock": true
+  },
+  "reports": [
+    {
+      "schema": "research.research_report.v1",
+      "task_id": "task-price",
+      "agent_type": "PRICE",
+      "stock_code": "600000.SH",
+      "as_of": "2024-06-10",
+      "status": "SUCCESS",
+      "horizon_days": 5,
+      "direction": "NEUTRAL",
+      "conclusion": "PRICE view",
+      "positive_drivers": [
+        "PRICE-pos"
+      ],
+      "negative_drivers": [],
+      "evidence": [
+        {
+          "evidence_id": "ev-price-1",
+          "id": "ev-price-1",
+          "source": "python_tool.price",
+          "as_of_or_available_at": "2024-06-10",
+          "schema": "research.evidence.v1",
+          "summary": "summary-ev-price-1",
+          "payload": {
+            "event_time": "2024-06-10",
+            "published_at": "2024-06-10"
+          },
+          "origin": "python_tool",
+          "_meta": {
+            "mock": true
+          }
+        }
+      ],
+      "risk_flags": [],
+      "missing_information": [],
+      "invalidation_conditions": [],
+      "_meta": {
+        "mock": true,
+        "snapshot_id": "snap-mock-001"
+      }
+    },
+    {
+      "schema": "research.research_report.v1",
+      "task_id": "task-event",
+      "agent_type": "EVENT",
+      "stock_code": "600000.SH",
+      "as_of": "2024-06-10",
+      "status": "SUCCESS",
+      "horizon_days": 5,
+      "direction": "NEUTRAL",
+      "conclusion": "EVENT view",
+      "positive_drivers": [
+        "EVENT-pos"
+      ],
+      "negative_drivers": [],
+      "evidence": [
+        {
+          "evidence_id": "ev-event-1",
+          "id": "ev-event-1",
+          "source": "mock_snapshot",
+          "as_of_or_available_at": "2024-06-10",
+          "schema": "research.evidence.v1",
+          "summary": "summary-ev-event-1",
+          "payload": {
+            "event_time": "2024-06-10",
+            "published_at": "2024-06-10"
+          },
+          "origin": "snapshot",
+          "_meta": {
+            "mock": true
+          }
+        }
+      ],
+      "risk_flags": [],
+      "missing_information": [],
+      "invalidation_conditions": [],
+      "_meta": {
+        "mock": true,
+        "snapshot_id": "snap-mock-001"
+      }
+    },
+    {
+      "schema": "research.research_report.v1",
+      "task_id": "task-flow",
+      "agent_type": "FLOW",
+      "stock_code": "600000.SH",
+      "as_of": "2024-06-10",
+      "status": "SUCCESS",
+      "horizon_days": 5,
+      "direction": "NEUTRAL",
+      "conclusion": "FLOW view",
+      "positive_drivers": [
+        "FLOW-pos"
+      ],
+      "negative_drivers": [],
+      "evidence": [
+        {
+          "evidence_id": "ev-flow-1",
+          "id": "ev-flow-1",
+          "source": "mock_snapshot",
+          "as_of_or_available_at": "2024-06-10",
+          "schema": "research.evidence.v1",
+          "summary": "summary-ev-flow-1",
+          "payload": {
+            "event_time": "2024-06-10",
+            "published_at": "2024-06-10"
+          },
+          "origin": "snapshot",
+          "_meta": {
+            "mock": true
+          }
+        }
+      ],
+      "risk_flags": [],
+      "missing_information": [],
+      "invalidation_conditions": [],
+      "_meta": {
+        "mock": true,
+        "snapshot_id": "snap-mock-001"
+      }
+    },
+    {
+      "schema": "research.research_report.v1",
+      "task_id": "task-risk",
+      "agent_type": "RISK",
+      "stock_code": "600000.SH",
+      "as_of": "2024-06-10",
+      "status": "SUCCESS",
+      "horizon_days": 5,
+      "direction": "NEUTRAL",
+      "conclusion": "RISK view",
+      "positive_drivers": [
+        "RISK-pos"
+      ],
+      "negative_drivers": [],
+      "evidence": [
+        {
+          "evidence_id": "ev-risk-1",
+          "id": "ev-risk-1",
+          "source": "mock_snapshot",
+          "as_of_or_available_at": "2024-06-10",
+          "schema": "research.evidence.v1",
+          "summary": "summary-ev-risk-1",
+          "payload": {
+            "event_time": "2024-06-10",
+            "published_at": "2024-06-10"
+          },
+          "origin": "snapshot",
+          "_meta": {
+            "mock": true
+          }
+        }
+      ],
+      "risk_flags": [
+        "监控波动"
+      ],
+      "missing_information": [],
+      "invalidation_conditions": [],
+      "_meta": {
+        "mock": true,
+        "snapshot_id": "snap-mock-001"
+      }
+    }
+  ]
+}

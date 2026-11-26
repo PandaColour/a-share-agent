@@ -1,0 +1,5 @@
+{
+  "output_dir": "outputs",
+  "agent_max_retries": 3,
+  "holding_max_workers": 3
+}

@@ -78,6 +78,18 @@ class XiaohongshuContentGenerator:
         try:
             logger.info(f"开始生成小红书文案，输出目录: {output_dir}")
 
+            research_report = Path(output_dir) / 'full_analysis.json'
+            if research_report.exists():
+                report = json.loads(research_report.read_text(encoding='utf-8'))
+                if report.get('ok') is not True or report.get('data_identity') != 'real':
+                    raise ValueError('只能从成功的真实研究报告生成市场文案')
+                from src.agents.prompts import render_prompt
+                prompt = render_prompt('research_note', report=json.dumps(report, ensure_ascii=False))
+                content = self._generate_with_agent(prompt, output_dir)
+                if content:
+                    self._save_content(output_dir, content)
+                return content
+
             # 1. 读取数据文件
             holdings_data = self._load_holdings_data(output_dir, holdings_csv)
             analysis_data = self._load_analysis_data(output_dir, analysis_csv)
@@ -457,6 +469,8 @@ class XiaohongshuContentGenerator:
         try:
             logger.info("调用 CLI Agent 生成小红书文案...")
             content = self._create_agent(output_dir).send_message(ai_input)
+            if isinstance(content, dict):
+                content = content.get('payload', {}).get('text')
             if content:
                 logger.info(f"CLI Agent 生成文案成功，长度: {len(content)}")
                 return content

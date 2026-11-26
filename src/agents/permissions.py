@@ -15,7 +15,7 @@ from ._cli import executable_name
 # 能力矩阵：研究写结果，不含交易/资金（NO-003）
 # deepseek 为 HTTP API 后端（R-004），非 CLI Harness
 CAPABILITY_MATRIX: dict[str, Any] = {
-    "backends": ("codex", "claude", "cursor", "deepseek"),
+    "backends": ("codex", "claude", "dsh"),
     "supports_execute": True,
     "supports_cancel": True,
     "supports_resume": True,
@@ -23,8 +23,6 @@ CAPABILITY_MATRIX: dict[str, Any] = {
     "tools": ("workspace_read", "workspace_write"),
     "trading_tools": (),
     "funds_tools": (),
-    "deepseek_cli_session_resume": "unsupported",
-    "deepseek_workspace_file_harness": "unsupported",
 }
 
 FORBIDDEN_ELEVATION_KEYS = frozenset(
@@ -72,7 +70,7 @@ class AgentPermissionConfig:
     allow_bypass_permissions: bool = False
     allow_force: bool = False
     max_retries: int = 1
-    default_timeout_seconds: int = 300
+    default_timeout_seconds: Optional[int] = None
 
     @classmethod
     def from_mapping(cls, raw: Optional[Mapping[str, Any]]) -> "AgentPermissionConfig":
@@ -92,9 +90,7 @@ class AgentPermissionConfig:
             ),
             allow_force=bool(cursor.get("allow_force", False)),
             max_retries=int(agents.get("max_retries", data.get("max_retries", 1)) or 1),
-            default_timeout_seconds=int(
-                data.get("timeout_seconds", agents.get("timeout_seconds", 300)) or 300
-            ),
+            default_timeout_seconds=None,
         )
 
 
@@ -129,23 +125,16 @@ def build_permission_profile(
     - request_elevated 且配置未授权 → fail-closed
     """
     backend = resolve_backend(backend)
-    if backend == "deepseek":
+    if backend == "dsh":
         if request_elevated:
-            raise PermissionDeniedError(
-                "deepseek API backend does not support elevated CLI permissions"
-            )
-        return PermissionProfile(
-            backend=backend,
-            elevated=False,
-            profile_id="v2-deepseek-api",
-            notes=("R-004: Chat Completions API; no CLI harness",),
-        )
+            raise PermissionDeniedError("dsh research does not allow elevated permissions")
+        return PermissionProfile(backend="dsh", sandbox_mode="workspace-write",
+                                 profile_id="v2-safe-dsh")
 
     if request_elevated:
         allowed = {
             "codex": config.allow_danger_full_access,
             "claude": config.allow_bypass_permissions,
-            "cursor": config.allow_force,
         }[backend]
         if not allowed:
             raise PermissionDeniedError(
@@ -181,29 +170,12 @@ def build_permission_profile(
         return PermissionProfile(
             backend=backend,
             elevated=False,
-            permission_mode="default",
+            permission_mode="acceptEdits",
             profile_id="v2-safe-claude",
-            notes=("DEC-02: permission-mode default",),
+            notes=("Task-local result file edits; no bypassPermissions",),
         )
 
-    # cursor
-    if request_elevated and config.allow_force:
-        return PermissionProfile(
-            backend=backend,
-            elevated=True,
-            sandbox_mode="enabled",
-            allow_force=True,
-            profile_id="v2-elevated-cursor",
-            notes=("explicit allow_force; trading still forbidden",),
-        )
-    return PermissionProfile(
-        backend=backend,
-        elevated=False,
-        sandbox_mode="enabled",
-        allow_force=False,
-        profile_id="v2-safe-cursor",
-        notes=("DEC-03: omit --force; sandbox enabled",),
-    )
+    raise ValueError(f"Unsupported backend: {backend}")
 
 
 def build_v2_command(
@@ -216,8 +188,6 @@ def build_v2_command(
     """按权限快照组装 argv（不含最终 prompt / stdin 标记）。"""
     backend = profile.backend
     add_dirs = list(add_dirs or [])
-    if backend == "deepseek":
-        raise ValueError("deepseek uses HTTP Chat Completions; no CLI argv")
 
     if backend == "codex":
         if session_id:
@@ -257,21 +227,12 @@ def build_v2_command(
             cmd.extend(["--add-dir", directory])
         return cmd
 
-    # cursor / agent CLI
-    cmd = [
-        binary or executable_name("agent"),
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--stream-partial-output",
-        "--sandbox",
-        profile.sandbox_mode or "enabled",
-    ]
-    if profile.allow_force:
-        cmd.insert(2, "--force")
-    if session_id:
-        cmd.extend(["--resume", session_id])
-    return cmd
+    if backend == "dsh":
+        cmd = [binary or executable_name("dsh"), "--profile", "headless", "--json"]
+        if session_id:
+            cmd.extend(["--resume", session_id])
+        return cmd
+    raise ValueError(f"Unsupported backend: {backend}")
 
 
 def assert_command_respects_profile(cmd: Sequence[str], profile: PermissionProfile) -> None:

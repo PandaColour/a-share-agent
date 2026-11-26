@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
+from uuid import uuid4
 
 from src.agents.runtime import AgentRuntime
 from src.research.contracts.task import AgentTask
@@ -19,6 +21,12 @@ from src.research.orchestration.types import (
     NodeStatus,
     map_agent_result_to_node_status,
 )
+
+
+@dataclass
+class _ActiveExecution:
+    task_id: str
+    worker: asyncio.Task
 
 
 class AgentRuntimeAdapter:
@@ -36,16 +44,19 @@ class AgentRuntimeAdapter:
         self.message = message
         self.system_prompt = system_prompt
         self.as_of = as_of or datetime.now(timezone.utc).isoformat()
+        self._active: dict[str, _ActiveExecution] = {}
 
     async def execute(self, ctx: NodeExecutionContext) -> NodeExecutionResult:
+        if ctx.node_id in self._active:
+            raise ValueError(f"Node already executing in this adapter: {ctx.node_id}")
         task = AgentTask(
-            task_id=ctx.task_id,
+            task_id=f"{ctx.run_id}:{ctx.task_id}:{ctx.node_id}:{uuid4().hex}",
             role=ctx.role,
             as_of=self.as_of,
             snapshot_id=ctx.snapshot_id,
             output_dir=ctx.work_dir,
             agent_type=(ctx.metadata or {}).get("agent_type"),
-            timeout_seconds=int(ctx.timeout_sec) if ctx.timeout_sec else None,
+            timeout_seconds=None,
             metadata={"node_id": ctx.node_id, "attempt": ctx.attempt},
         )
 
@@ -56,7 +67,23 @@ class AgentRuntimeAdapter:
                 system_prompt=self.system_prompt,
             )
 
-        result = await asyncio.to_thread(_call)
+        worker = asyncio.create_task(asyncio.to_thread(_call))
+        active = _ActiveExecution(task.task_id, worker)
+        self._active[ctx.node_id] = active
+
+        def _finished(_worker):
+            if self._active.get(ctx.node_id) is active:
+                self._active.pop(ctx.node_id, None)
+
+        worker.add_done_callback(_finished)
+        try:
+            # Cancelling the awaiting coroutine does not stop a to_thread worker.
+            # Keep its handle until the actual synchronous execution has ended.
+            result = await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await self.cancel(ctx.node_id)
+            await asyncio.shield(worker)
+            raise
         status = map_agent_result_to_node_status(result.status)
         meta: Mapping[str, Any] = {
             "session_id": result.session_id,
@@ -75,6 +102,13 @@ class AgentRuntimeAdapter:
         )
 
     async def cancel(self, node_id: str) -> bool:
-        # AgentRuntime.cancel 按 task_id；编排将 node 执行绑定到 task_id 时由组合根约定。
-        # 此处按 node_id 透传，调用方可用 metadata 对齐。
-        return await asyncio.to_thread(self.runtime.cancel, node_id)
+        active = self._active.get(node_id)
+        if active is None:
+            return False
+        # execute() may be queued in the thread pool or still preparing its
+        # workspace. Retry registration races; this is not an execution deadline.
+        while not active.worker.done():
+            if await asyncio.to_thread(self.runtime.cancel, active.task_id):
+                return True
+            await asyncio.sleep(0.01)
+        return False

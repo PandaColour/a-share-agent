@@ -1,0 +1,25 @@
+# -*- coding: utf-8 -*-
+"""评估模块常量（DEC-12 / 成本口径）。"""
+
+HORIZON_TRADING_DAYS_DEFAULT = 5
+FLAT_RETURN_THRESHOLD = 0.005  # DEC-12-04
+
+DEFAULT_COMMISSION_RATE = 0.0015
+DEFAULT_MIN_COMMISSION = 5.0
+DEFAULT_STAMP_DUTY_RATE = 0.001
+DEFAULT_NOTIONAL = 10000.0  # 模拟一轮开平仓名义金额
+
+DEFAULT_BENCHMARK_SYMBOL = "000300.SH"
+METRIC_VERSION_RISK_BIAS = "dec-12-05"
+COST_MODEL_VERSION = "legacy-transaction_costs-v1"
+
+STATUS_PENDING = "pending"
+STATUS_AWAITING = "awaiting_data"
+STATUS_SETTLED = "settled"
+STATUS_INVALID = "invalid"
+
+DIR_UP = "up"
+DIR_DOWN = "down"
+DIR_FLAT = "flat"
+
+UNAVAILABLE = "unavailable"

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "research.supply_chain_graph.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "task_id",
+    "as_of",
+    "snapshot_id",
+    "hotspot_ref",
+    "nodes",
+    "edges",
+    "dimensions_coverage",
+    "uncertainty",
+    "missing_information",
+    "data_identity"
+  ],
+  "properties": {
+    "schema": { "type": "string", "const": "research.supply_chain_graph.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "as_of": { "type": "string", "minLength": 1 },
+    "snapshot_id": { "type": "string", "minLength": 1 },
+    "hotspot_ref": { "type": "string", "minLength": 1 },
+    "industry": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["node_id", "name"],
+        "properties": {
+          "node_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "role": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from_node",
+          "to_node",
+          "relation_type",
+          "evidence",
+          "verification_status"
+        ],
+        "properties": {
+          "from_node": { "type": "string", "minLength": 1 },
+          "to_node": { "type": "string", "minLength": 1 },
+          "relation_type": { "type": "string", "minLength": 1 },
+          "dimension": { "type": "string" },
+          "evidence": { "type": "array", "items": { "type": "object" } },
+          "verification_status": {
+            "type": "string",
+            "enum": ["verified", "unverified", "insufficient", "conflict"]
+          },
+          "transmission_time": { "type": "string" },
+          "notes": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "dimensions_coverage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["covered", "missing", "partial"]
+      }
+    },
+    "uncertainty": { "type": "string" },
+    "missing_information": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "data_identity": {
+      "type": "string",
+      "enum": ["mock", "real"]
+    },
+    "validation_notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

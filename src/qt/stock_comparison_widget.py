@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-股票对比模块 - 对比 dynamic_stock.json 和 hold_stock.json
-显示仅在 dynamic 中的股票，支持一键加入持仓
+股票对比模块 - 对比最新真实大盘选股报告和研究股票池
 """
-import os
-import json
 from datetime import datetime
+from pathlib import Path
 
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
                              QTableWidget, QTableWidgetItem, QGroupBox, QLabel,
@@ -13,24 +11,23 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QColor
 
-from src.utils.hold_stock_io import BUY_STATUS, load_hold_stocks, add_stock_to_hold_config
+from src.utils.hold_stock_io import WATCH_STATUS, load_hold_stocks, add_stock_to_hold_config, ensure_hold_stock_file
+from src.research.daily_reports import load_latest_market_selection
 
 
-def load_dynamic_stocks():
-    """加载动态选股数据"""
-    config_path = os.path.join("config", "dynamic_stock.json")
-    if not os.path.exists(config_path):
-        return []
-    with open(config_path, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-    return data.get('stocks', [])
+def load_dynamic_stocks(output_dir=None):
+    """Compatibility name: consume only successful real market research selections."""
+    report = load_latest_market_selection(output_dir)
+    return report['stocks'] if report else []
 
 
 class StockComparisonWidget(QWidget):
-    """股票对比模块 - 显示仅在动态选股中的股票"""
+    """股票对比模块 - 显示仅在大盘选股中的股票"""
 
-    def __init__(self):
+    def __init__(self, output_dir=None):
         super().__init__()
+        self.output_dir = Path(output_dir).expanduser().resolve() if output_dir is not None else None
+        self.hold_stock_path = ensure_hold_stock_file(self.output_dir) if self.output_dir is not None else None
         self.init_ui()
         self.load_comparison_data()
 
@@ -69,12 +66,12 @@ class StockComparisonWidget(QWidget):
         layout.addLayout(header_layout)
 
         # 说明标签
-        hint_label = QLabel('以下股票在动态选股结果中，但不在当前持仓中。点击"保存"可将其加入持仓。')
+        hint_label = QLabel('以下股票在最近成功的大盘选股报告中，但不在当前研究股票池中。点击"保存"可加入观察名单。')
         hint_label.setStyleSheet("color: #666666; padding: 5px;")
         layout.addWidget(hint_label)
 
         # 对比表格
-        table_group = QGroupBox("仅动态选股中的股票")
+        table_group = QGroupBox("仅大盘选股中的股票")
         table_layout = QVBoxLayout()
 
         self.comparison_table = QTableWidget()
@@ -137,8 +134,8 @@ class StockComparisonWidget(QWidget):
 
     def load_comparison_data(self):
         """加载并对比两个数据源"""
-        dynamic_stocks = load_dynamic_stocks()
-        hold_stocks = load_hold_stocks()
+        dynamic_stocks = load_dynamic_stocks(self.output_dir)
+        hold_stocks = load_hold_stocks(self.hold_stock_path)
 
         hold_symbols = {s.get('symbol', '') for s in hold_stocks}
 
@@ -150,8 +147,8 @@ class StockComparisonWidget(QWidget):
         total_dynamic = len(dynamic_stocks)
         total_hold = len(hold_stocks)
         self.stats_label.setText(
-            f"动态选股共 {total_dynamic} 只，持仓共 {total_hold} 只，"
-            f"仅在动态中: {len(only_in_dynamic)} 只"
+            f"大盘选股共 {total_dynamic} 只，研究股票池共 {total_hold} 只，"
+            f"仅在选股报告中: {len(only_in_dynamic)} 只"
         )
 
         self.status_label.setText(f"刷新完成 - {datetime.now().strftime('%H:%M:%S')}")
@@ -179,30 +176,30 @@ class StockComparisonWidget(QWidget):
             self.comparison_table.setItem(row, 2, market_item)
 
             # 行业板块
-            sector = stock.get('sector', '')
+            sector = stock.get('industry') or stock.get('sector', '')
             sector_item = QTableWidgetItem(sector)
             sector_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.comparison_table.setItem(row, 3, sector_item)
 
             # 来源
-            source = stock.get('source', '')
+            source = stock.get('source', '真实大盘选股')
             source_item = QTableWidgetItem(source)
             source_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.comparison_table.setItem(row, 4, source_item)
 
             # 评分
-            score = stock.get('score', 0.0)
-            score_item = QTableWidgetItem(f"{score:.1f}")
+            score = stock.get('score')
+            score_item = QTableWidgetItem(f"{score:.1f}" if isinstance(score, (int, float)) else "—")
             score_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.comparison_table.setItem(row, 5, score_item)
 
             # 涨跌幅
-            change_pct = stock.get('change_pct', 0.0)
-            change_item = QTableWidgetItem(f"{change_pct:+.2f}%")
+            change_pct = stock.get('change_pct')
+            change_item = QTableWidgetItem(f"{change_pct:+.2f}%" if isinstance(change_pct, (int, float)) else "—")
             change_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if change_pct > 0:
+            if isinstance(change_pct, (int, float)) and change_pct > 0:
                 change_item.setForeground(QColor(244, 67, 54))
-            elif change_pct < 0:
+            elif isinstance(change_pct, (int, float)) and change_pct < 0:
                 change_item.setForeground(QColor(76, 175, 80))
             self.comparison_table.setItem(row, 6, change_item)
 
@@ -228,15 +225,15 @@ class StockComparisonWidget(QWidget):
             self.comparison_table.setCellWidget(row, 7, save_btn)
 
     def handle_save_stock(self, stock, btn):
-        """将动态选股中的股票保存到持仓"""
+        """将大盘选股中的股票保存到持仓"""
         symbol = stock.get('symbol', '')
         name = stock.get('name', '')
 
         confirm = QMessageBox.question(
             self,
             "保存确认",
-            f"确定要将 {name}({symbol}) 加入持仓吗？\n\n"
-            f"加入后该股票的 buy_flag 将设为 buy。",
+            f"确定要将 {name}({symbol}) 加入研究股票池吗？\n\n"
+            f"加入后该股票的 buy_flag 将设为 watch（观察）。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
 
@@ -247,8 +244,8 @@ class StockComparisonWidget(QWidget):
             self._add_to_hold(stock)
             btn.setEnabled(False)
             btn.setText("已保存")
-            QMessageBox.information(self, "成功", f"已将 {name}({symbol}) 加入持仓！")
-            self.status_label.setText(f"已保存 {name}({symbol}) 到持仓")
+            QMessageBox.information(self, "成功", f"已将 {name}({symbol}) 加入观察名单！")
+            self.status_label.setText(f"已保存 {name}({symbol}) 到研究股票池")
             self.status_label.setStyleSheet("color: #4CAF50; padding: 5px;")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"保存失败: {str(e)}")
@@ -256,10 +253,11 @@ class StockComparisonWidget(QWidget):
     def _add_to_hold(self, stock):
         """将股票添加到 hold_stock.json"""
         new_stock = {
+            **stock,
             "symbol": stock.get('symbol', ''),
             "name": stock.get('name', ''),
-            "purchase_date": datetime.now().strftime('%Y-%m-%d'),
-            "cost": round(stock.get('price', 0.0), 3),
-            "buy_flag": BUY_STATUS
+            "purchase_date": "",
+            "cost": 0,
+            "buy_flag": WATCH_STATUS
         }
-        add_stock_to_hold_config(new_stock)
+        add_stock_to_hold_config(new_stock, self.hold_stock_path)

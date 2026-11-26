@@ -1,0 +1,32 @@
+test_cycle_rejected (test_orchestration_dag.TestOrchestrationDag.test_cycle_rejected) ... ok
+test_sc01_dependency_order (test_orchestration_dag.TestOrchestrationDag.test_sc01_dependency_order)
+SC-01：A→B→C 严格先后。 ... ok
+test_sc02_parallel_cap (test_orchestration_dag.TestOrchestrationDag.test_sc02_parallel_cap)
+SC-02：三独立节点 max_concurrency=2，峰值≤2。 ... ok
+test_sc03_directory_isolation (test_orchestration_dag.TestOrchestrationDag.test_sc03_directory_isolation)
+SC-03：同 task_id 不同 role 目录隔离。 ... ok
+test_sc04_snapshot_and_runtime_meta (test_orchestration_dag.TestOrchestrationDag.test_sc04_snapshot_and_runtime_meta)
+SC-04：固定 snapshot_id + runtime_meta 可追踪。 ... ok
+test_sc05_timeout_retry_then_fail (test_orchestration_recovery.TestOrchestrationRecovery.test_sc05_timeout_retry_then_fail)
+SC-05：超时后有限重试，耗尽→TIMED_OUT/FAILED，attempt 正确。 ... ok
+test_sc05b_timeout_retry_then_success (test_orchestration_recovery.TestOrchestrationRecovery.test_sc05b_timeout_retry_then_success) ... ok
+test_sc06_cancel (test_orchestration_recovery.TestOrchestrationRecovery.test_sc06_cancel)
+SC-06：运行中 cancel → CANCELLED，runtime.cancel 被调用。 ... ok
+test_sc07_failed_dependency_blocks (test_orchestration_recovery.TestOrchestrationRecovery.test_sc07_failed_dependency_blocks)
+SC-07：A FAILED → B SKIPPED_BLOCKED。 ... ok
+test_sc08_resume_skips_success (test_orchestration_recovery.TestOrchestrationRecovery.test_sc08_resume_skips_success)
+SC-08：A 已 SUCCESS 落盘后 resume，A 不重跑。 ... ok
+test_sc09_idempotent_side_effects (test_orchestration_recovery.TestOrchestrationRecovery.test_sc09_idempotent_side_effects)
+SC-09：重复 resume 同 key，sink.write 仅 1 次。 ... ok
+test_sc10_diagnostics_on_failure (test_orchestration_recovery.TestOrchestrationRecovery.test_sc10_diagnostics_on_failure)
+SC-05/10：失败保留 error 与 runtime_meta 诊断字段；无网络。 ... ok
+test_sc11_interrupted_retries_exhausted (test_orchestration_recovery.TestOrchestrationRecovery.test_sc11_interrupted_retries_exhausted)
+SC-11：中断后 attempt 耗尽 → FAILED，不得伪造成功。 ... ok
+test_sc11_running_interrupted_resume (test_orchestration_recovery.TestOrchestrationRecovery.test_sc11_running_interrupted_resume)
+SC-11：RUNNING 落盘中断后 resume → INTERRUPTED→READY，attempt+1，无双执行。 ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.373s
+
+OK
+EXIT:0

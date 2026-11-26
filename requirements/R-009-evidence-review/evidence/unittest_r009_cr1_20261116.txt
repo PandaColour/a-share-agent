@@ -1,0 +1,33 @@
+test_sc_t01_checklist_modules_importable (test_evidence_validator.TestEvidenceAutomationChecklist.test_sc_t01_checklist_modules_importable) ... ok
+test_research_report_typed_input (test_evidence_validator.TestEvidenceValidator.test_research_report_typed_input)
+真实 ResearchReport 对象可走校验入口。 ... ok
+test_sc_t02_legitimate_four_agents (test_evidence_validator.TestEvidenceValidator.test_sc_t02_legitimate_four_agents)
+SC-T-02：四角色 SUCCESS、无矛盾、无关键缺口。 ... ok
+test_sc_v01_schema_illegal (test_evidence_validator.TestEvidenceValidator.test_sc_v01_schema_illegal)
+SC-V-01：缺 task_id / 非法 direction → CHK_SCHEMA FAIL，不入有效输入。 ... ok
+test_sc_v02_task_failure_statuses (test_evidence_validator.TestEvidenceValidator.test_sc_v02_task_failure_statuses)
+SC-V-02：FAILURE/TIMEOUT/CANCELLED 及非法 FAILED。 ... ok
+test_sc_v03_evidence_missing (test_evidence_validator.TestEvidenceValidator.test_sc_v03_evidence_missing)
+SC-V-03：evidence_ref 悬空。 ... ok
+test_sc_v04_future_info_variants (test_evidence_validator.TestEvidenceValidator.test_sc_v04_future_info_variants)
+SC-V-04：可得时间越界 / 事件时间越界 / 缺可得时间 / 别名 available_at。 ... ok
+test_sc_v05_agent_conflict (test_evidence_validator.TestEvidenceValidator.test_sc_v05_agent_conflict)
+SC-V-05：PRICE BULLISH vs RISK BEARISH → contradictions + AGENT_CONFLICT。 ... ok
+test_sc_v06_critical_gap (test_evidence_validator.TestEvidenceValidator.test_sc_v06_critical_gap)
+SC-V-06：missing 含行情不足；必需角色失败。 ... ok
+test_sc_v07_partial_invalid_keeps_valid (test_evidence_validator.TestEvidenceValidator.test_sc_v07_partial_invalid_keeps_valid)
+SC-V-07：1 条 Schema 失败、3 条合法 → 仅 3 条进入 merge。 ... ok
+test_sc_v08_source_empty (test_evidence_validator.TestEvidenceValidator.test_sc_v08_source_empty)
+SC-V-08：Evidence.source 空 → CHK_SOURCE FAIL。 ... ok
+test_sc_m01_majority_no_buy (test_evidence_validator.TestOpinionMerger.test_sc_m01_majority_no_buy)
+SC-M-01：3×BULLISH+1×NEUTRAL → 保留独立观点；无买入字段。 ... ok
+test_sc_m02_four_buckets (test_evidence_validator.TestOpinionMerger.test_sc_m02_four_buckets)
+SC-M-02：四类分组均有条目且不混桶。 ... ok
+test_sc_m03_ignore_agent_scores (test_evidence_validator.TestOpinionMerger.test_sc_m03_ignore_agent_scores)
+SC-M-03：输入带 agent_scores → 不生成综合分 / 无 BUY。 ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.005s
+
+OK
+EXIT:0

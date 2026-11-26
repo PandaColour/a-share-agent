@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 CHAT_COMPLETIONS_PATH = "/chat/completions"
+HTTP_CLIENT_ERROR_MIN = 400
+HTTP_REQUEST_TIMEOUT = 408
 _SECRET_PLACEHOLDER = "***REDACTED***"
 # 常见 DeepSeek/OpenAI 风格密钥；值级 scrub（redact_secrets 仅按字段名）
 _SK_TOKEN_RE = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
@@ -422,13 +424,13 @@ class DeepSeekAdapter:
         *,
         structured: bool,
     ) -> AgentResult:
-        if resp.status_code >= 400:
+        if resp.status_code >= HTTP_CLIENT_ERROR_MIN:
             err = resp.body
             if isinstance(err, Mapping):
                 err = err.get("error") or err
             msg = str(err)
             status = AgentResultStatus.FAILURE
-            if resp.status_code == 408:
+            if resp.status_code == HTTP_REQUEST_TIMEOUT:
                 status = AgentResultStatus.TIMEOUT
             return _failure(
                 task,

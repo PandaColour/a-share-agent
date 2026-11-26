@@ -96,15 +96,20 @@ test_*.py
 !/test/test_trading_calendar.py
 !/test/test_r001_contracts.py
 !/test/test_r001_config.py
+!/test/test_industrial_selection.py
+!/test/test_industrial_evidence.py
+!/test/test_industrial_handoff.py
+!/test/test_agent_json_protocol.py
+!/test/test_output_config.py
+!/test/test_hybrid_data_skills.py
+!/test/test_staged_agent_inputs.py
+!/test/run_backend_acceptance.py
 !/test/test_research_snapshot.py
 !/test/test_research_snapshot_real.py
 !/test/test_safe_cli_runtime.py
-<<<<<<< HEAD
 !/test/test_deepseek_adapter.py
-=======
 !/test/test_orchestration_dag.py
 !/test/test_orchestration_recovery.py
->>>>>>> e48ca89dbd1c601f4b536f3dcb20f1ae3eb95985
 
 # 配置文件中的敏感信息
 config/*token*
@@ -131,3 +136,62 @@ Pipfile.lock
 /factor_cache/
 /qlib_data/
 /config/unified_config.json
+
+# Multiagent-only migration regression tests
+!/test/test_multiagent_entry.py
+!/test/test_multiagent_desktop.py
+!/test/test_live_agents.py
+!/test/test_live_analysis.py
+!/test/test_data_identity.py
+!/test/test_live_research_data.py
+!/test/test_tushare_research.py
+!/test/test_supported_backends.py
+
+!/test/test_r014_cli_output.py
+!/test/test_r016_real_forward_validation.py
+!/test/test_v2_final_regression.py
+!/test/test_process_tree.py
+!/test/test_live_settlement_prices.py
+!/test/test_restored_desktop.py
+!/test/test_agent_settings.py
+!/test/test_research_results_widget.py
+!/test/test_research_report_pages.py
+/config/research_agents.json
+!/test/test_agent_no_deadline.py
+!/test/test_runtime_adapter_cancel.py
+!/test/test_claude_backend_errors.py
+!/test/test_market_news.py
+!/test/test_market_selection.py
+!/test/test_real_workflow.py
+!/test/test_daily_research_storage.py
+!/test/test_real_desktop_flow.py
+!/test/test_v2_mock_e2e.py
+!/test/test_r001_config.py
+!/test/test_selection_resume.py
+
+# Attention-driven selection regression coverage
+!test/test_attention_selection.py
+!test/test_attention_selection_ui.py
+!test/test_social_attention.py
+!test/test_holding_parallel.py
+!test/test_holding_quant.py
+!test/test_holding_inputs.py
+!test/test_holding_contracts.py
+!test/test_holding_report_ui.py
+
+.superpowers/
+!test/test_tracking_pool_controls.py
+!test/test_holding_history.py
+!test/test_weekend_review.py
+!test/test_holding_forecast_policy.py
+!test/test_review_feedback.py
+!test/test_report_retention.py
+!test/test_tracking_ledger.py
+!test/test_watch_point.py
+
+# Keep all project regression tests, including newly added coverage.
+!/test/test_*.py
+
+# Local historical outputs and research workspace state.
+/outputs-old/
+/research_workspace/

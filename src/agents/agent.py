@@ -1,8 +1,10 @@
 import os
+import json
+from src.utils.app_config import get_output_dir
 
 from .claude import ClaudeAgent
 from .codex import CodexAgent
-from .cursor import CursorAgent
+from .dsh import DshAgent
 
 try:
     from config import SYSTEM_PROMPT_DIR
@@ -13,12 +15,12 @@ except ImportError:
 
 
 class Agent:
-    """Public conversational agent facade for Claude, Codex, and Cursor."""
+    """Public conversational agent facade for Claude, Codex, and DSH."""
 
     _STRATEGY_MAP = {
         "claude": ClaudeAgent,
         "codex": CodexAgent,
-        "cursor": CursorAgent,
+        "dsh": DshAgent,
     }
 
     def __init__(
@@ -30,10 +32,8 @@ class Agent:
         agent_type="claude",
         prompt_dir=None,
     ):
-        if work_dir is None:
-            raise ValueError("work_dir is required")
         self.name = name
-        self.work_dir = work_dir
+        self.work_dir = str(get_output_dir(work_dir))
         self.add_dirs = add_dirs or []
         self.call_count = 0
         self.session_id = None
@@ -83,9 +83,8 @@ class Agent:
             add_dirs=self.add_dirs,
         )
         self.last_run_result = result
-        if self.session_id is None and result.session_id:
-            self.session_id = result.session_id
-        if result.returncode != 0:
+        self.session_id = result.session_id
+        if result.returncode != 0 or result.error:
             detail = result.error or f"process exited with code {result.returncode}"
             raise RuntimeError(f"Agent [{self.name}] execution failed: {detail}")
-        return result.text
+        return json.loads(result.text)

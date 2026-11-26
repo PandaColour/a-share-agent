@@ -263,29 +263,16 @@ class TestDeepSeekExecute(unittest.TestCase):
 
 
 class TestRuntimeDeepSeekIntegration(unittest.TestCase):
-    def test_runtime_execute_routes_deepseek(self):
-        fake = FakeTransport(TransportResponse(200, _load_fixture("chat_text_200.json")))
-        adapter = DeepSeekAdapter(
-            config=DeepSeekConfig(enabled=True, api_key="sk-test-not-real"),
-            transport=fake,
-        )
-        rt = AgentRuntime(deepseek_adapter=adapter)
-        caps = rt.describe_capabilities()
-        self.assertIn("deepseek", caps["backends"])
-        self.assertEqual(caps["deepseek"]["cli_session_resume"], "unsupported")
-        result = rt.execute(_task(), message="hello")
-        self.assertEqual(result.status, AgentResultStatus.SUCCESS)
-        self.assertEqual(fake.calls, 1)
+    def test_http_adapter_cannot_be_injected_into_supported_runtime(self):
+        adapter = DeepSeekAdapter(config=DeepSeekConfig(enabled=True, api_key="sk-test-not-real"),
+                                  transport=FakeTransport(TransportResponse(200, _load_fixture("chat_text_200.json"))))
+        with self.assertRaisesRegex(ValueError, "retired"):
+            AgentRuntime(deepseek_adapter=adapter)
 
-    def test_sc11_elevated_denied(self):
-        adapter = DeepSeekAdapter(
-            config=DeepSeekConfig(enabled=True, api_key="sk-test-not-real"),
-            transport=FakeTransport(TransportResponse(200, _load_fixture("chat_text_200.json"))),
-        )
-        rt = AgentRuntime(deepseek_adapter=adapter)
-        result = rt.execute(_task(), message="x", request_elevated=True)
+    def test_retired_backend_fails_before_external_request(self):
+        result = AgentRuntime().execute(_task(), message="x")
         self.assertEqual(result.status, AgentResultStatus.FAILURE)
-        self.assertIn("elevated", (result.error_message or "").lower())
+        self.assertIn("Unknown backend", result.error_message)
 
 
 if __name__ == "__main__":

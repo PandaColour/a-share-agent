@@ -1,0 +1,36 @@
+test_default_engine_legacy (test_r014_cli_output.TestDefaultEngine.test_default_engine_legacy) ... ok
+test_sc01_help_and_choices (test_r014_cli_output.TestSC01Help.test_sc01_help_and_choices) ... ok
+test_sc02_real_module_paths_mock (test_r014_cli_output.TestSC02Bootstrap.test_sc02_real_module_paths_mock) ... ok
+test_sc03_qt_compatible_argv (test_r014_cli_output.TestSC03LegacyArgs.test_sc03_qt_compatible_argv) ... ok
+test_sc04_legacy_csv_json_names (test_r014_cli_output.TestSC04LegacyOutput.test_sc04_legacy_csv_json_names) ...
+本次分析结果将保存到: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql
+CSV汇总结果: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql/analysis_summary.csv
+详细JSON结果: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql/analysis_detailed.json
+分析师详情: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql/analyst_details.json
+分析师总结报告: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql/analyst_summary_report.json
+兼容格式JSON: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql/analysis_legacy.json
+
+本次分析完成，所有结果已保存到: /var/folders/96/9zm90yv546vbst4rydrjxlq40000gn/T/tmp97ey2rql
+文件夹包含: 排序后CSV汇总、排序后详细JSON、分析师详情、兼容格式
+所有文件已按操作建议分组排序，便于查看
+ok
+test_sc05_v2_ignores_weighted_signal (test_r014_cli_output.TestSC05NoLegacyScore.test_sc05_v2_ignores_weighted_signal) ... ok
+test_sc06_protected_user_files (test_r014_cli_output.TestSC06NoOverwrite.test_sc06_protected_user_files) ... ok
+test_sc07_traceable_mock_payload (test_r014_cli_output.TestSC07OutputFields.test_sc07_traceable_mock_payload) ... ok
+test_sc08_real_label_without_network (test_r014_cli_output.TestSC08RealLabel.test_sc08_real_label_without_network) ... ok
+test_sc09_invalid_mode_engine (test_r014_cli_output.TestSC09Errors.test_sc09_invalid_mode_engine) ... usage: python -m unittest [-h]
+                          [--mode {select,hold,both,backtest,research,industry,tracking,evaluate}]
+                          [--engine {legacy,v2}] [--output-dir OUTPUT_DIR]
+                          [--start-date START_DATE] [--end-date END_DATE]
+                          [--months MONTHS] [--research-generate-factors]
+                          [--as-of AS_OF] [--data-identity {mock,real}]
+                          [--task-id TASK_ID]
+python -m unittest: error: argument --engine: invalid choice: 'nope' (choose from 'legacy', 'v2')
+ok
+test_sc10_v2_smoke_and_docs (test_r014_cli_output.TestSC10DocsAndSmoke.test_sc10_v2_smoke_and_docs) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.649s
+
+OK
+EXIT:0

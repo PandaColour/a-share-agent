@@ -23,27 +23,19 @@ from src.research.contracts.validation import redact_secrets
 V2_NAMESPACE_PATH = "system_settings.v2_research"
 
 V2_RESEARCH_DEFAULTS: dict[str, Any] = {
-    "backend": "",
+    "backend": "dsh",
     "task_assignments": {},
     "concurrency": 2,
-    "timeout_seconds": 300,
+    "timeout_seconds": None,
     "work_dir": "research_workspace",
     "watchlist_pool_size": 50,
     "industry_cycle_days": 30,
     "tracking_cycle_days": 1,
     "data_source_ref": "system_settings.data_sources",
     "risk_parameters": {},
-    "engine": "legacy",
+    "engine": "v2",
     "api_key": "",
-    # R-004 消费槽（DEC-04）：唯一命名空间 backends.deepseek
-    "backends": {
-        "deepseek": {
-            "enabled": False,
-            "base_url": "https://api.deepseek.com",
-            "model": "deepseek-flash",
-            "timeout_seconds": 60,
-        }
-    },
+    "supported_backends": ["codex", "claude", "dsh"],
 }
 
 
@@ -74,17 +66,17 @@ class MigrationAuthorizationError(PermissionError):
 class V2ResearchConfig:
     """内存中的 V2 研究配置视图。"""
 
-    backend: str = ""
+    backend: str = "dsh"
     task_assignments: Mapping[str, Any] = field(default_factory=dict)
     concurrency: int = 2
-    timeout_seconds: int = 300
+    timeout_seconds: Optional[int] = None
     work_dir: str = "research_workspace"
     watchlist_pool_size: int = 50
     industry_cycle_days: int = 30
     tracking_cycle_days: int = 1
     data_source_ref: str = "system_settings.data_sources"
     risk_parameters: Mapping[str, Any] = field(default_factory=dict)
-    engine: str = "legacy"
+    engine: str = "v2"
     api_key: str = ""
 
     def to_dict(self, *, redact: bool = False) -> dict[str, Any]:
@@ -121,6 +113,8 @@ def merge_v2_defaults(raw: Optional[Mapping[str, Any]]) -> dict[str, Any]:
             else:
                 # 保留未知扩展键于内存视图，但不进入正式 Schema 强制
                 merged[key] = copy.deepcopy(value)
+    # Retire persisted deadlines without rewriting the user's config file.
+    merged['timeout_seconds'] = None
     return merged
 
 
@@ -132,7 +126,7 @@ def load_v2_research_config(manager: ConfigManager) -> V2ResearchConfig:
         backend=str(merged.get("backend") or ""),
         task_assignments=dict(merged.get("task_assignments") or {}),
         concurrency=int(merged.get("concurrency") or 2),
-        timeout_seconds=int(merged.get("timeout_seconds") or 300),
+        timeout_seconds=None,
         work_dir=str(merged.get("work_dir") or "research_workspace"),
         watchlist_pool_size=int(merged.get("watchlist_pool_size") or 50),
         industry_cycle_days=int(merged.get("industry_cycle_days") or 30),
@@ -141,7 +135,7 @@ def load_v2_research_config(manager: ConfigManager) -> V2ResearchConfig:
             merged.get("data_source_ref") or "system_settings.data_sources"
         ),
         risk_parameters=dict(merged.get("risk_parameters") or {}),
-        engine=str(merged.get("engine") or "legacy"),
+        engine=str(merged.get("engine") or "v2"),
         api_key=str(merged.get("api_key") or ""),
     )
 

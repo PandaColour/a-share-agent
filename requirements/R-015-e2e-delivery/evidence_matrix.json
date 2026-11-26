@@ -1,0 +1,123 @@
+{
+  "schema": "r015_twelve_class_evidence_matrix",
+  "version": 1,
+  "final_build_note": "R-015 final combination on CAP-13 verified host; Mock E2E identity=mock",
+  "classes": [
+    {
+      "class_id": 1,
+      "name": "Adapter 正常/失败/超时",
+      "provider": "R-003/R-004",
+      "evidence_path": "requirements/R-004-deepseek-runtime/code_review.md",
+      "secondary_path": "requirements/R-003-safe-cli-runtime/code_review.md",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "Runtime/DeepSeek CR approved；真实 CLI/API→R-016"
+    },
+    {
+      "class_id": 2,
+      "name": "JSON Schema",
+      "provider": "R-001/R-009",
+      "evidence_path": "requirements/R-001-v2-contracts-config/code_review.md",
+      "secondary_path": "requirements/R-009-evidence-review/evidence/unittest_r009_cr1_20261116.txt",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "contracts Schema + validator 拒绝用例"
+    },
+    {
+      "class_id": 3,
+      "name": "并发隔离与任务恢复",
+      "provider": "R-005",
+      "evidence_path": "requirements/R-005-durable-orchestrator/evidence/unittest_orchestration_formal_cr_20261116.txt",
+      "secondary_path": "test/test_v2_final_regression.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "首次：R-005 INTERRUPTED/resume；组合补验：SC-REG-05（见 test_v2_final_regression + evidence/unittest_v2_*.txt）"
+    },
+    {
+      "class_id": 4,
+      "name": "快照一致",
+      "provider": "R-002",
+      "evidence_path": "requirements/R-002-research-snapshots/code_review.md",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "同 snapshot_id；真实覆盖→R-016"
+    },
+    {
+      "class_id": 5,
+      "name": "产业入池",
+      "provider": "R-007",
+      "evidence_path": "requirements/R-007-industry-watchlist/evidence/unittest_r007_cr1_20261116.txt",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "入池≠买入；E2E 覆盖"
+    },
+    {
+      "class_id": 6,
+      "name": "完整跟踪",
+      "provider": "R-008",
+      "evidence_path": "requirements/R-008-stock-tracking/evidence/unittest_r008_cr1_20261116.txt",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "四角色+三情景；E2E 覆盖"
+    },
+    {
+      "class_id": 7,
+      "name": "冲突处理",
+      "provider": "R-009",
+      "evidence_path": "requirements/R-009-evidence-review/evidence/unittest_r009_cr1_20261116.txt",
+      "secondary_path": "test/test_v2_final_regression.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "首次 R-009；组合反例 SC-REG-02"
+    },
+    {
+      "class_id": 8,
+      "name": "缺数据禁买",
+      "provider": "R-010",
+      "evidence_path": "requirements/R-010-python-decisions/evidence/unittest_r010_cr1_20261116.txt",
+      "secondary_path": "test/test_v2_final_regression.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "critical_gaps→非 BUY；SC-REG-02"
+    },
+    {
+      "class_id": 9,
+      "name": "风险优先",
+      "provider": "R-010",
+      "evidence_path": "requirements/R-010-python-decisions/evidence/unittest_r010_cr1_20261116.txt",
+      "secondary_path": "test/test_v2_final_regression.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "major_risk；SC-REG-02"
+    },
+    {
+      "class_id": 10,
+      "name": "预测结算",
+      "provider": "R-012",
+      "evidence_path": "requirements/R-012-forecast-evaluation/evidence/unittest_r012_cr1_20261116.txt",
+      "secondary_path": "test/test_v2_mock_e2e.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "settle_due；E2E mock archive+settle"
+    },
+    {
+      "class_id": 11,
+      "name": "Legacy 兼容",
+      "provider": "R-014",
+      "evidence_path": "requirements/R-014-cli-output-compat/evidence/unittest_r014_cr1_20261116.txt",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "默认 engine=legacy；CSV/JSON；SC-REG-04"
+    },
+    {
+      "class_id": 12,
+      "name": "Mock E2E",
+      "provider": "R-015",
+      "evidence_path": "test/test_v2_mock_e2e.py",
+      "secondary_path": "src/research/e2e_demo.py",
+      "mock_or_real": "mock",
+      "status": "accepted",
+      "notes": "SC-E2E-01～04；运行日志见 evidence/unittest_v2_*.txt（develop_report）"
+    }
+  ]
+}

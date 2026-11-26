@@ -36,6 +36,18 @@ from src.research.orchestration.workspace import (
     allocate_node_workdir,
     orchestrator_store_path,
 )
+from src.research.orchestration.triggers import TriggerBinder, TriggerConfig, needs_conflict_review
+from src.research.orchestration.trigger_state import TriggerStateStore
+from src.research.orchestration.trigger_ports import (
+    ConflictOpinionView,
+    FixedClock,
+    MemoryEventSource,
+    MemoryEvidenceReviewPort,
+    MemoryVolumePricePort,
+    StaticSymbolPort,
+    TriggerEvent,
+    VolumePriceBar,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -64,4 +76,16 @@ __all__ = [
     "DurableOrchestrator",
     "OrchestratorError",
     "AgentRuntimeAdapter",
+    "TriggerBinder",
+    "TriggerConfig",
+    "TriggerStateStore",
+    "needs_conflict_review",
+    "FixedClock",
+    "StaticSymbolPort",
+    "MemoryEventSource",
+    "MemoryVolumePricePort",
+    "MemoryEvidenceReviewPort",
+    "TriggerEvent",
+    "VolumePriceBar",
+    "ConflictOpinionView",
 ]

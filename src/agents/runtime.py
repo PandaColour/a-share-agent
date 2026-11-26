@@ -11,7 +11,7 @@ import json
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
@@ -19,14 +19,19 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
 from src.research.contracts.constants import AgentResultStatus
 from src.research.contracts.task import AgentResult, AgentTask
 from src.research.contracts.validation import (
-    SchemaValidationError,
     redact_secrets,
-    validate_payload,
 )
+
+from src.utils.app_config import load_app_config
+from src.utils.hold_stock_io import atomic_write_text
+from .json_protocol import extract_json_object
+from .prompts import final_answer_prompt, render_prompt
+from .skill_workspace import prepare_workspace, workspace_instructions, claude_skill_permission
+from .data_skill_service import DataSkillService
 
 from . import claude as claude_mod
 from . import codex as codex_mod
-from . import cursor as cursor_mod
+from . import dsh as dsh_mod
 from ._cli import executable_name
 from .permissions import (
     CAPABILITY_MATRIX,
@@ -54,11 +59,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RESULT_FILENAMES = ("agent_result.json", "result.json")
 META_FILENAME = "meta.json"
 LOG_FILENAME = "execution.log"
 RAW_OUTPUT_FILENAME = "raw_stdout.txt"
-INVALID_PAYLOAD_FILENAME = "invalid_payload.json"
 
 
 @dataclass
@@ -94,17 +97,15 @@ class AgentRuntime:
         self._lock = threading.RLock()
         self._running: dict[str, _RunningTask] = {}
         self._system_prompt: str = ""
-        self._deepseek = deepseek_adapter
+        if deepseek_adapter is not None:
+            raise ValueError("DeepSeek HTTP backend retired; use dsh")
 
     def describe_capabilities(self) -> dict[str, Any]:
-        from .deepseek import describe_deepseek_capabilities
-
         caps = dict(CAPABILITY_MATRIX)
         caps["trading_tools"] = list(caps.get("trading_tools") or ())
         caps["funds_tools"] = list(caps.get("funds_tools") or ())
         caps["tools"] = list(caps.get("tools") or ())
         caps["backends"] = list(caps.get("backends") or ())
-        caps["deepseek"] = describe_deepseek_capabilities()
         return caps
 
     def cancel(self, task_id: str) -> bool:
@@ -132,16 +133,6 @@ class AgentRuntime:
         except ValueError as exc:
             return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
 
-        # R-004：DeepSeek 经统一 execute，走 HTTP Adapter，不复制 subprocess
-        if backend == "deepseek":
-            return self._execute_deepseek(
-                task,
-                message=message,
-                system_prompt=system_prompt,
-                request_elevated=request_elevated
-                or bool((task.metadata or {}).get("request_elevated")),
-            )
-
         try:
             profile = build_permission_profile(
                 backend,
@@ -166,98 +157,71 @@ class AgentRuntime:
         except (OSError, WorkspaceIsolationError) as exc:
             return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
 
-        # 恶意外部字段不得改写策略：权限只来自 Python profile
-        policy_before = profile.to_dict()
-        max_retries = int(
-            (task.metadata or {}).get(
-                "max_retries", self.options.permission_config.max_retries
-            )
-        )
-        max_retries = max(0, min(max_retries, 5))
-        timeout = task.timeout_seconds or self.options.permission_config.default_timeout_seconds
-
-        last_result: Optional[AgentResult] = None
-        attempt = 0
-        current_session = session_id
-        while attempt <= max_retries:
-            attempt += 1
-            # 重试复用同一安全策略
-            profile = clone_profile(profile)
-            if profile.to_dict() != policy_before:
-                return self._failure_result(
-                    task,
-                    "permission profile mutated across retry; aborting",
-                    status=AgentResultStatus.FAILURE,
-                )
-            last_result = self._run_once(
-                task,
-                backend=backend,
-                profile=profile,
-                message=message,
-                system_prompt=system_prompt or self._system_prompt,
-                session_id=current_session,
-                add_dirs=add_dirs,
-                timeout_seconds=timeout,
-                attempt=attempt,
-                max_retries=max_retries,
-            )
-            if last_result.status == AgentResultStatus.SUCCESS:
-                return last_result
-            if last_result.status == AgentResultStatus.CANCELLED:
-                return last_result
-            if attempt > max_retries:
-                break
-            # 仅失败/超时重试；保留 session 供恢复但不跨任务
-            current_session = last_result.session_id or current_session
-
-        assert last_result is not None
-        return last_result
-
-    def _execute_deepseek(
-        self,
-        task: AgentTask,
-        *,
-        message: str,
-        system_prompt: Optional[str],
-        request_elevated: bool,
-    ) -> AgentResult:
-        from .deepseek import DeepSeekAdapter
-
-        try:
-            build_permission_profile(
-                "deepseek",
-                config=self.options.permission_config,
-                request_elevated=request_elevated,
-            )
-        except PermissionDeniedError as exc:
-            return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
-
-        try:
-            ensure_task_workspace(task.output_dir)
-        except (OSError, WorkspaceIsolationError) as exc:
-            return self._failure_result(task, str(exc), status=AgentResultStatus.FAILURE)
-
-        adapter = self._deepseek or DeepSeekAdapter()
-        requested = (task.metadata or {}).get("requested_capability")
-        cancel_event = threading.Event()
+        max_retries = (task.metadata or {}).get('max_retries', load_app_config()['agent_max_retries'])
+        if type(max_retries) is not int or not 0 <= max_retries <= 20:
+            return self._failure_result(task, 'invalid max_retries', status=AgentResultStatus.FAILURE)
+        handle = _RunningTask(task.task_id, threading.Event(), profile=profile)
         with self._lock:
-            self._running[task.task_id] = _RunningTask(
-                task_id=task.task_id, cancel_event=cancel_event
-            )
+            if task.task_id in self._running:
+                return self._failure_result(task, 'task already running', status=AgentResultStatus.FAILURE)
+            self._running[task.task_id] = handle
         try:
-            if cancel_event.is_set():
-                return self._failure_result(
-                    task, "cancelled before deepseek request", status=AgentResultStatus.CANCELLED
-                )
-            return adapter.execute(
-                task,
-                message=message,
-                system_prompt=system_prompt or self._system_prompt,
-                requested_capability=str(requested) if requested else None,
-            )
+            with DataSkillService(output_dir, as_of=task.as_of,
+                                  symbols=(task.metadata or {}).get('research_symbols'),
+                                  allow_current_observation=(task.metadata or {}).get('live_research', False)) as service:
+                result = self._run_dialogue(task, backend, profile, handle, message,
+                                           system_prompt or self._system_prompt, session_id, add_dirs, max_retries)
+                if result.status == AgentResultStatus.SUCCESS:
+                    payload = dict(result.payload or {}, supplemental_evidence=service.evidence())
+                    atomic_write_text(output_dir/'result.json', json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+                    result = replace(result, payload=payload)
+                return result
         finally:
             with self._lock:
                 self._running.pop(task.task_id, None)
+
+    def _run_dialogue(self, task, backend, profile, handle, original, system_prompt,
+                      session_id, add_dirs, max_retries):
+        current_session, message = session_id, original
+        errors, attempt = 0, 0
+        while True:
+            if handle.cancel_event.is_set():
+                return self._failure_result(task, 'cancelled', status=AgentResultStatus.CANCELLED)
+            attempt += 1
+            result = self._run_once(task, backend=backend, profile=clone_profile(profile),
+                message=message, system_prompt=system_prompt, session_id=current_session,
+                add_dirs=add_dirs, timeout_seconds=task.timeout_seconds, attempt=attempt,
+                max_retries=max_retries, handle=handle)
+            if handle.cancel_event.is_set() and result.status != AgentResultStatus.CANCELLED:
+                result = replace(result, status=AgentResultStatus.CANCELLED,
+                                 error_message='cancelled', payload=None, payload_ref=None)
+            self._save_session(task, result.session_id, attempt,
+                               'PROCESSING' if result.error_message == 'processing' else result.status.value)
+            if result.status in (AgentResultStatus.SUCCESS, AgentResultStatus.CANCELLED):
+                return result
+            processing = result.error_message == 'processing'
+            empty = result.error_message == 'empty_response'
+            if (processing or empty) and not result.session_id:
+                result = replace(result, error_message='无法续跑：CLI 未返回 session_id，需新建会话')
+                processing = empty = False
+            if processing or empty:
+                current_session = result.session_id
+                message = render_prompt('continue_processing' if processing else 'repair_empty')
+            else:
+                # CLI/API/JSON errors always start a fresh conversation.
+                current_session = None
+                message = render_prompt('restart_error') + '\n\n' + original
+            if not processing:
+                if errors >= max_retries:
+                    return result
+                errors += 1
+            print(f'[{task.role}/{backend}] ' + ('原会话继续' if current_session else '错误后新建会话')
+                  + f' · 第 {attempt + 1} 轮', flush=True)
+
+    def _save_session(self, task, session_id, attempt, status):
+        atomic_write_text(Path(task.output_dir) / 'session.json', json.dumps({
+            'task_id': task.task_id, 'backend': task.agent_type, 'session_id': session_id,
+            'attempt': attempt, 'status': status}, ensure_ascii=False, indent=2))
 
     def _run_once(
         self,
@@ -269,17 +233,33 @@ class AgentRuntime:
         system_prompt: str,
         session_id: Optional[str],
         add_dirs: Optional[Sequence[str]],
-        timeout_seconds: int,
+        timeout_seconds: Optional[int],
         attempt: int,
         max_retries: int,
+        handle: _RunningTask,
     ) -> AgentResult:
         started = datetime.now(timezone.utc)
         output_dir = resolve_path(task.output_dir)
         log_path = output_dir / LOG_FILENAME
-        cancel_event = threading.Event()
-        handle = _RunningTask(task_id=task.task_id, cancel_event=cancel_event, profile=profile)
-        with self._lock:
-            self._running[task.task_id] = handle
+        cancel_event = handle.cancel_event
+        turn_dir = output_dir / 'turns' / f'{attempt:04d}'
+        turn_dir.mkdir(parents=True, exist_ok=True)
+        self._save_session(task, session_id, attempt, 'RUNNING')
+
+        prompt, _unused_stdin, append_prompt_arg = self._prepare_prompt(
+            backend, message, system_prompt, session_id, add_dirs
+        )
+        prompt = prompt.rstrip() + '\n\n' + workspace_instructions(output_dir) + '\n\n' + final_answer_prompt(task)
+        prepared = prepare_workspace(output_dir, prompt=prompt, system_prompt=system_prompt)
+        prompt_path = prepared.prompt_dir/'prompt.md'
+        system_prompt_path = prepared.prompt_dir/'system_prompt.md'
+        # CLI inputs must come from staged files, not the in-memory renderer or installed copies.
+        prompt = prompt_path.read_text(encoding='utf-8')
+        system_prompt = system_prompt_path.read_text(encoding='utf-8')
+        atomic_write_text(turn_dir / 'prompt.md', prompt)
+        atomic_write_text(output_dir / 'prompt.md', prompt)
+        atomic_write_text(turn_dir / 'system_prompt.md', system_prompt)
+        atomic_write_text(output_dir / 'system_prompt.md', system_prompt)
 
         cmd = build_v2_command(
             profile,
@@ -288,15 +268,23 @@ class AgentRuntime:
         )
         if backend == "claude" and system_prompt:
             cmd = list(cmd) + ["--append-system-prompt", system_prompt]
+        if backend == 'claude':
+            cmd = list(cmd) + ['--allowedTools', claude_skill_permission()]
         # 契约自检：默认不得含高权限旗标
         if not profile.elevated:
             assert_command_respects_profile(cmd, profile)
 
-        prompt, _unused_stdin, append_prompt_arg = self._prepare_prompt(
-            backend, message, system_prompt, session_id, add_dirs
-        )
         if append_prompt_arg:
-            cmd = list(cmd) + [prompt]
+            launch_prompt = prompt
+            if backend == 'dsh' and len(prompt.encode('utf-8')) > 128 * 1024:
+                # DSH's Node launcher can overflow its stack processing a large
+                # argv string. The staged prompt stays exact and immutable for
+                # this turn; only the transport instruction is small.
+                launch_prompt = render_prompt('large_input',
+                    prompt_file=f'turns/{attempt:04d}/prompt.md')
+                launch_prompt += '\n\n' + final_answer_prompt(task)
+            atomic_write_text(turn_dir / 'launch_prompt.md', launch_prompt)
+            cmd = list(cmd) + [launch_prompt]
             stdin_text = None
             use_stdin = False
         else:
@@ -321,7 +309,10 @@ class AgentRuntime:
             with log_path.open("a", encoding="utf-8") as log_fh:
                 safe_line = redact_secrets({"line": line}).get("line", line)
                 log_fh.write(safe_line if safe_line.endswith("\n") else safe_line + "\n")
+            previous_session = stream_state.get('session_id')
             parsed = self._parse_line(backend, line, stream_state)
+            if stream_state.get('session_id') != previous_session:
+                self._save_session(task, stream_state.get('session_id'), attempt, 'RUNNING')
             if parsed:
                 text_parts.append(parsed)
 
@@ -342,18 +333,16 @@ class AgentRuntime:
             )
             handle.process = process
             outcome = process.read_stdout_until_done(
-                timeout_seconds=float(timeout_seconds),
+                timeout_seconds=float(timeout_seconds) if timeout_seconds is not None else None,
                 line_callback=on_line,
                 stdin_text=stdin_text if use_stdin else None,
             )
             returncode = outcome.returncode
             timed_out = outcome.timed_out
-            cancelled = outcome.cancelled
-            raw_text = (
-                stream_state.get("result_text")
-                or "".join(text_parts)
-                or outcome.stdout_text
-            )
+            cancelled = outcome.cancelled or cancel_event.is_set()
+            # Preserve an explicitly empty final reply: CLI event JSON is not
+            # the model's business result and must never be parsed as one.
+            raw_text = stream_state.get('result_text', ''.join(text_parts))
             outcome_error = outcome.error
         except FileNotFoundError as exc:
             outcome_error = str(exc)
@@ -362,11 +351,11 @@ class AgentRuntime:
             outcome_error = str(exc)
             returncode = -1
         finally:
-            with self._lock:
-                self._running.pop(task.task_id, None)
+            handle.process = None
 
         finished = datetime.now(timezone.utc)
-        (output_dir / RAW_OUTPUT_FILENAME).write_text(raw_text or "", encoding="utf-8")
+        atomic_write_text(output_dir / RAW_OUTPUT_FILENAME, raw_text or '')
+        atomic_write_text(turn_dir / RAW_OUTPUT_FILENAME, raw_text or '')
 
         policy_after = profile.to_dict()
 
@@ -377,6 +366,7 @@ class AgentRuntime:
             cancelled=cancelled,
             raw_text=raw_text,
             outcome_error=outcome_error,
+            backend_error=stream_state.get("backend_error"),
         )
 
         result = AgentResult(
@@ -406,11 +396,16 @@ class AgentRuntime:
             "log_path": str(log_path),
             "started_at": started.isoformat(),
             "finished_at": finished.isoformat(),
+            "timeout_seconds": timeout_seconds,
+            "elapsed_seconds": (finished - started).total_seconds(),
             "backend": backend,
             "permission_profile": policy_after,
             "attempt": attempt,
+            "prompt_path": str(prompt_path),
+            "system_prompt_path": str(system_prompt_path),
+            "skills_staging_dir": str(prepared.skills_dir),
             "max_retries": max_retries,
-            "remaining_retries": max(0, max_retries - attempt),
+            "protocol_status": 'processing' if error_message == 'processing' else status.value.lower(),
             "last_error": error_message,
             "status": status.value,
             "recovery": {
@@ -424,6 +419,7 @@ class AgentRuntime:
             json.dumps(redact_secrets(meta), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        atomic_write_text(turn_dir / META_FILENAME, (output_dir / META_FILENAME).read_text(encoding='utf-8'))
         return result
 
     def _prepare_prompt(
@@ -435,7 +431,7 @@ class AgentRuntime:
         add_dirs: Optional[Sequence[str]],
     ) -> tuple[str, bool, bool]:
         """返回 (prompt, use_stdin_unused, append_as_argv)。"""
-        if backend == "cursor":
+        if backend == "dsh":
             if session_id:
                 return message, False, True
             prompt = message
@@ -480,12 +476,12 @@ class AgentRuntime:
             return codex_mod.parse_stream(line, stream_state) or ""
         if backend == "claude":
             return claude_mod.parse_stream(line, stream_state) or ""
-        return cursor_mod.parse_stream(line, stream_state) or ""
+        return dsh_mod.parse_stream(line, stream_state) or ""
 
     def _resolve_cli_version(self, backend: str) -> str:
         if self.options.cli_version_provider:
             return self.options.cli_version_provider(backend)
-        return f"{executable_name(backend if backend != 'cursor' else 'agent')}:mock"
+        return f"{executable_name(backend)}:version-not-probed"
 
     def _resolve_structured_result(
         self,
@@ -496,6 +492,7 @@ class AgentRuntime:
         cancelled: bool,
         raw_text: str,
         outcome_error: Optional[str],
+        backend_error: Optional[str] = None,
     ) -> tuple[
         AgentResultStatus,
         Optional[str],
@@ -508,32 +505,39 @@ class AgentRuntime:
             return AgentResultStatus.CANCELLED, outcome_error or "cancelled", None, None
         if timed_out:
             return AgentResultStatus.TIMEOUT, outcome_error or "timeout", None, None
-
-        payload, payload_ref, invalid_reason = self._load_result_payload(task, output_dir)
+        if backend_error:
+            # CLI/API failure text is diagnostic evidence, not a local deadline.
+            # A prewritten result file cannot turn an explicit backend error into success.
+            return AgentResultStatus.FAILURE, f'backend_error: {backend_error}', None, None
 
         if returncode != 0:
-            return (
-                AgentResultStatus.FAILURE,
-                outcome_error or f"non-zero exit {returncode}",
-                payload,
-                payload_ref,
-            )
-
-        if invalid_reason:
-            return (
-                AgentResultStatus.FAILURE,
-                f"invalid_result: {invalid_reason}",
-                None,
-                None,
-            )
-
-        if payload is None and not payload_ref:
-            return (
-                AgentResultStatus.FAILURE,
-                "structured payload missing; cannot treat stdout as sole success result",
-                None,
-                None,
-            )
+            return AgentResultStatus.FAILURE, f'process_error: {outcome_error or f"non-zero exit {returncode}"}', None, None
+        try:
+            envelope = extract_json_object(raw_text)
+        except ValueError as exc:
+            return AgentResultStatus.FAILURE, f'invalid_result: {exc}', None, None
+        if envelope is None:
+            return AgentResultStatus.FAILURE, 'empty_response', None, None
+        state = envelope.get('status')
+        if not isinstance(state, str) or state.lower() not in {'success', 'processing', 'error'}:
+            return AgentResultStatus.FAILURE, 'invalid_result: status must be success/processing/error', None, None
+        if state.lower() == 'processing':
+            return AgentResultStatus.FAILURE, 'processing', None, None
+        if state.lower() == 'error':
+            detail = redact_secrets({'message': str(envelope.get('message') or 'agent returned error')})['message']
+            return AgentResultStatus.FAILURE, f'agent_error: {detail}', None, None
+        mismatch = self._correlation_mismatch(task, envelope)
+        if mismatch:
+            return AgentResultStatus.FAILURE, f'invalid_result: {mismatch}', None, None
+        payload = envelope.get('payload')
+        if not isinstance(payload, dict) or not payload:
+            return AgentResultStatus.FAILURE, 'invalid_result: success payload must be non-empty object', None, None
+        # Preserve business identity if supplied so mismatches cannot be hidden.
+        payload = dict(payload)
+        for key in ('task_id', 'snapshot_id', 'as_of', 'stock_code'):
+            if key in envelope:
+                payload.setdefault(key, envelope[key])
+        payload_ref = str(output_dir / 'result.json')
 
         # 关联字段必须与 task 一致
         if payload is not None:
@@ -557,48 +561,8 @@ class AgentRuntime:
                     # 不提升权限；剥离后仍可作为业务载荷
                     payload = {k: v for k, v in payload.items() if k != bad_key}
 
+        atomic_write_text(payload_ref, json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
         return AgentResultStatus.SUCCESS, None, payload, payload_ref
-
-    def _load_result_payload(
-        self, task: AgentTask, output_dir: Path
-    ) -> tuple[Optional[dict[str, Any]], Optional[str], Optional[str]]:
-        for name in RESULT_FILENAMES:
-            path = output_dir / name
-            if not path.is_file():
-                continue
-            try:
-                assert_writable_under_task(path, output_dir)
-                text = path.read_text(encoding="utf-8")
-                data = json.loads(text)
-            except (OSError, json.JSONDecodeError, WorkspaceIsolationError) as exc:
-                bad = output_dir / INVALID_PAYLOAD_FILENAME
-                try:
-                    bad.write_text(path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
-                except OSError:
-                    pass
-                return None, None, f"failed to parse {name}: {exc}"
-
-            if not isinstance(data, dict):
-                return None, None, f"{name} root must be object"
-
-            # 若文件本身是 AgentResult，抽取 payload
-            if data.get("schema") == "research.agent_result.v1":
-                try:
-                    validate_payload("agent_result", data)
-                except SchemaValidationError as exc:
-                    return None, None, str(exc)
-                inner = data.get("payload")
-                ref = data.get("payload_ref") or str(path)
-                if isinstance(inner, dict):
-                    return inner, ref, None
-                if ref:
-                    return None, ref, None
-                return None, None, "agent_result.json missing payload/payload_ref"
-
-            # 业务结构化对象：要求关联字段
-            return data, str(path), None
-
-        return None, None, None
 
     def _correlation_mismatch(
         self, task: AgentTask, payload: Mapping[str, Any]

@@ -11,6 +11,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from src.research.data.models import BenchmarkSeries, EvidenceEntry, ResearchSnapshot, SymbolBars
 
 FORMULA_VERSION = "price_features@1"
+# 收益率/波动率最少需要的收盘价点数（含起点）
+MIN_CLOSE_POINTS_FOR_RETURN = 2
+MIN_RETURNS_FOR_VOLATILITY = 2
+MIN_POINTS_FOR_CORR = 2
 
 
 @dataclass
@@ -30,20 +34,20 @@ def _fingerprint(closes: Sequence[float], benchmark: Sequence[float] | None = No
 
 
 def _cum_return(closes: Sequence[float]) -> float:
-    if len(closes) < 2 or closes[0] == 0:
+    if len(closes) < MIN_CLOSE_POINTS_FOR_RETURN or closes[0] == 0:
         return float("nan")
     return (closes[-1] / closes[0]) - 1.0
 
 
 def _volatility(closes: Sequence[float]) -> float:
-    if len(closes) < 2:
+    if len(closes) < MIN_CLOSE_POINTS_FOR_RETURN:
         return float("nan")
     rets = []
     for i in range(1, len(closes)):
         if closes[i - 1] == 0:
             continue
         rets.append(math.log(closes[i] / closes[i - 1]))
-    if len(rets) < 2:
+    if len(rets) < MIN_RETURNS_FOR_VOLATILITY:
         return float("nan")
     mean = sum(rets) / len(rets)
     var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
@@ -56,7 +60,7 @@ def _mean(vals: Sequence[float]) -> float:
 
 def _corr(xs: Sequence[float], ys: Sequence[float]) -> float:
     n = min(len(xs), len(ys))
-    if n < 2:
+    if n < MIN_POINTS_FOR_CORR:
         return float("nan")
     xs, ys = xs[:n], ys[:n]
     mx, my = _mean(xs), _mean(ys)
@@ -86,7 +90,7 @@ def resolve_benchmark(
         payload = _load_industry_price_payload(snapshot, entry)
         if payload and payload.get("close"):
             closes = tuple(float(x) for x in payload["close"])
-            if len(closes) >= 2:
+            if len(closes) >= MIN_CLOSE_POINTS_FOR_RETURN:
                 series = BenchmarkSeries(
                     series_id=str(payload.get("series_id") or entry.evidence_id),
                     close=closes,
@@ -149,7 +153,7 @@ def price_features(snapshot: ResearchSnapshot, symbol: str) -> PriceFeaturesResu
     else:
         # align by min length
         n = min(len(closes), len(bench.close))
-        if n < 2:
+        if n < MIN_CLOSE_POINTS_FOR_RETURN:
             result.missing.append("relative_performance")
             result.missing_reasons["relative_performance"] = "benchmark_unavailable"
         else:
@@ -204,7 +208,10 @@ def price_features(snapshot: ResearchSnapshot, symbol: str) -> PriceFeaturesResu
     else:
         result.missing.append("key_price_zone")
 
-    if len(closes) >= 2 and len(volumes) >= 2:
+    if (
+        len(closes) >= MIN_CLOSE_POINTS_FOR_RETURN
+        and len(volumes) >= MIN_CLOSE_POINTS_FOR_RETURN
+    ):
         rets = [
             (closes[i] / closes[i - 1] - 1.0) if closes[i - 1] else 0.0
             for i in range(1, len(closes))

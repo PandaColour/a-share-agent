@@ -17,7 +17,7 @@ from src.research.contracts.constants import AgentResultStatus
 SCHEMA_VERSION = 1
 DEFAULT_MAX_CONCURRENCY = 2
 DEFAULT_MAX_RETRIES = 1
-DEFAULT_TIMEOUT_SEC = 300
+DEFAULT_TIMEOUT_SEC = None
 
 ORCHESTRATOR_DIR_NAME = "_orchestrator"
 TASKS_DIR_NAME = "tasks"

@@ -1,0 +1,30 @@
+test_sc01_dimension_coverage (test_industry_watchlist.TestCompanyResearch.test_sc01_dimension_coverage) ... ok
+test_sc02_name_only_not_strong (test_industry_watchlist.TestCompanyResearch.test_sc02_name_only_not_strong) ... ok
+test_sc03_overlapping_roles (test_industry_watchlist.TestCompanyResearch.test_sc03_overlapping_roles) ... ok
+test_sc04_illegal_role_rejected (test_industry_watchlist.TestCompanyResearch.test_sc04_illegal_role_rejected) ... ok
+test_sc05_skeptic_covers_seven_clues (test_industry_watchlist.TestSkepticAndThesis.test_sc05_skeptic_covers_seven_clues) ... ok
+test_sc06_disagreement_preserved (test_industry_watchlist.TestSkepticAndThesis.test_sc06_disagreement_preserved) ... ok
+test_sc07_horizon_out_of_range (test_industry_watchlist.TestSkepticAndThesis.test_sc07_horizon_out_of_range) ... ok
+test_sc07_long_horizon_fields (test_industry_watchlist.TestSkepticAndThesis.test_sc07_long_horizon_fields) ... ok
+test_sc08_invalidation_readable (test_industry_watchlist.TestSkepticAndThesis.test_sc08_invalidation_readable) ... ok
+test_sc09_first_upsert (test_industry_watchlist.TestWatchlistRepository.test_sc09_first_upsert) ... ok
+test_sc10_idempotent (test_industry_watchlist.TestWatchlistRepository.test_sc10_idempotent) ... ok
+test_sc11_capacity_reject (test_industry_watchlist.TestWatchlistRepository.test_sc11_capacity_reject) ... ok
+test_sc12_hold_stock_isolation (test_industry_watchlist.TestWatchlistRepository.test_sc12_hold_stock_isolation) ... /Users/panda.colour/github/a-share-agent/.venv/lib/python3.14/site-packages/py_mini_racer/_dll.py:42: DeprecationWarning: Due to '_pack_', the '_RawValue' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+  class _RawValue(ctypes.Structure):
+/Users/panda.colour/github/a-share-agent/.venv/lib/python3.14/site-packages/py_mini_racer/_objects.py:195: DeprecationWarning: Due to '_pack_', the '_ArrayBufferByte' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+  class _ArrayBufferByte(ctypes.Structure):
+ok
+test_legacy_import_isolation (test_industry_watchlist.TestWorkflowAutomation.test_legacy_import_isolation) ... ok
+test_sc13_weak_association_automation (test_industry_watchlist.TestWorkflowAutomation.test_sc13_weak_association_automation) ... ok
+test_sc14_counter_evidence_conflict (test_industry_watchlist.TestWorkflowAutomation.test_sc14_counter_evidence_conflict) ... ok
+test_sc15_missing_edge_evidence_uncertainty (test_industry_watchlist.TestWorkflowAutomation.test_sc15_missing_edge_evidence_uncertainty) ... ok
+test_sc16_repeat_pool_automation (test_industry_watchlist.TestWorkflowAutomation.test_sc16_repeat_pool_automation) ... ok
+test_sc17_e2e_mock_flow (test_industry_watchlist.TestWorkflowAutomation.test_sc17_e2e_mock_flow) ... ok
+test_v2_stock_candidate_not_legacy (test_industry_watchlist.TestWorkflowAutomation.test_v2_stock_candidate_not_legacy) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.400s
+
+OK
+EXIT:0

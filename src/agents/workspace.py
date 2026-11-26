@@ -120,10 +120,12 @@ def build_task_env(
     allow_map = {
         "codex": ("CODEX_API_KEY", "OPENAI_API_KEY"),
         "claude": ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"),
-        "cursor": ("CURSOR_API_KEY", "CURSOR_AGENT_BIN"),
+        "dsh": ("DEEPSEEK_API_KEY",),
     }
     allowed = allow_map.get(backend, ())
     for key, value in creds.items():
         if key in allowed:
             env[key] = value
+    if backend == "dsh":
+        env["DSH_PERMISSION_MODE"] = "workspace-write"
     return env
