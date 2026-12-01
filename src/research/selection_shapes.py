@@ -6,7 +6,7 @@ HOTSPOT_SHAPE = {'market_summary':'本轮新闻/社交注意力概览、为何�
      'attention':{'summary':'当前注意力集中在哪里，实际来源覆盖范围','why_now':'新闻与社交讨论为什么在当前聚焦这个主题',
                   'news_evidence_ids':['真实新闻ID'],'social_evidence_ids':['真实社交热榜ID，没有则空数组并说明']},
      'demand_status':'SUPPORTED/HYPOTHESIS/UNKNOWN','heat_reason':'变化来源、证据与反证',
-     'business_model':BUSINESS_MODEL_SHAPE,'evidence_ids':['已有ID'],
+     'business_model':BUSINESS_MODEL_SHAPE,'evidence_ids':['相关真实证据ID，至少包含一条kind=news新闻'],
      'observations':[{'claim':'可核查事实或明确推断','kind':'FACT/INFERENCE/HYPOTHESIS','evidence_ids':['已有ID']}],
      'missing_information':['资料缺口']}]}
 
@@ -22,7 +22,7 @@ INDUSTRY_SHAPE = {'supply_chains':[{'hotspot_id':'h1','trigger_node_id':'热点�
               'transmission_days':None,
               'demand_elasticity':{'value':None,'unit':'弹性定义与量纲','basis':'测量来源或尚无法估计的原因','evidence_ids':[]},
               'constraints':['库存、闲置产能、替代、价格、份额等制约'],
-              'evidence_ids':['已有ID'],'confidence':'low/medium/high',
+              'evidence_ids':['支持传导事实起点的真实ID，所有status均须非空'],'confidence':'low/medium/high',
               'status':'SUPPORTED/HYPOTHESIS/UNVERIFIED','observables':['可以验证该边的实际指标']}],
     'missing_information':['缺少传导证据时说明，必要时nodes/edges为空']}]}
 

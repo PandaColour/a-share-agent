@@ -11,7 +11,7 @@ def load_app_config():
         raise ValueError('config.json 必须为 JSON 对象')
     directory = data.get('output_dir', 'outputs')
     retries = data.get('agent_max_retries', 3)
-    workers = data.get('holding_max_workers', 3)
+    workers = data.get('holding_max_workers', 5)
     if not isinstance(directory, str) or not directory.strip():
         raise ValueError('config.json output_dir 必须为非空路径')
     if type(retries) is not int or not 0 <= retries <= 20:

@@ -9,3 +9,4 @@
 7. demand_status 只描述需求证据。供给收缩不要求需求增长，但须分析需求稳定、库存、替代供给等条件；项目取消不自动等于现有供给减少，资产转让可能只是产能迁移。
 8. attention.summary/why_now 展示当前注意力及成因，分别引用 news_evidence_ids 与 social_evidence_ids。社交热榜是讨论/平台排序证据，不证明订单、销量或全市场共识；单次榜单不能声称关注度环比上升。广告不作自然关注证据；噪声和娱乐议题仅在有可解释生产消费影响时纳入。不相关主题不要牵强映射股票。
 9. attention_sources 标明源可用性。没有相关真实社交条目时 social_evidence_ids=[]，summary 明确“本主题仅有新闻依据，社交关注未验证”。不得编热度、帖子、链接或把新闻ID冒充社交；有多少可论证主题就输出多少。
+10. 输出前逐主题自检：正式 hotspots 的 evidence_ids 至少包含一条目录 kind=news 的相关真实新闻，attention.news_evidence_ids 也必须为非空新闻ID数组。只有热搜/社交讨论、没有相关新闻的主题，保留在 excluded_or_background_topics 中并注明待补新闻，不进入正式热点；没有合格主题可以 hotspots=[]。不能把 social/market 证据改标 news，不能拿不相关新闻凑数。核对公开时间、正文及主题关系后再引用。

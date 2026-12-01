@@ -33,6 +33,8 @@ def strings(value, field, *, required=False):
 
 
 def refs(value, catalog, *, required=True):
+    if required and isinstance(value, list) and not value:
+        raise ValueError('evidence_ids 必须为非空字符串列表；缺少真实证据，不能用未验证标签代替依据')
     values = strings(value, 'evidence_ids', required=required)
     if any(v not in catalog for v in values):
         raise ValueError('引用不存在的 evidence_ids')
@@ -70,6 +72,14 @@ def validate_hotspots(payload, catalog, *, as_of=None):
     from src.research.attention_contracts import validate_attention
     summary = text(payload.get('market_summary'), 'market_summary')
     groups = objects(payload.get('hotspots'), 'hotspots')
+    missing_news = []
+    for g in groups:
+        g['evidence_ids'] = refs(g.get('evidence_ids'), catalog)
+        if not any(catalog[r].get('kind') == 'news' for r in g['evidence_ids']):
+            missing_news.append(f"{g.get('id')}（{g.get('name')}）")
+    if missing_news:
+        raise ValueError('热点缺少实际新闻证据：' + '、'.join(missing_news)
+                         + '；纯社交主题只能列为背景/待核实线索，补到相关真实新闻后再纳入 hotspots，禁止拿无关新闻凑引用')
     seen = set()
     for g in groups:
         key = text(g.get('id'), 'hotspot.id')
@@ -81,9 +91,6 @@ def validate_hotspots(payload, catalog, *, as_of=None):
         choice(g.get('hotspot_type'), HOTSPOT_TYPES, 'hotspot_type')
         choice(g.get('demand_status'), {'SUPPORTED', 'HYPOTHESIS', 'UNKNOWN'}, 'demand_status')
         g['business_model'] = validate_business_model(g.get('business_model'))
-        g['evidence_ids'] = refs(g.get('evidence_ids'), catalog)
-        if not any(catalog[r].get('kind') == 'news' for r in g['evidence_ids']):
-            raise ValueError('热点缺少实际新闻证据')
         g['observations'] = objects(g.get('observations'), 'observations')
         if not g['observations']:
             raise ValueError('热点缺少事实与推断分离的 observations')
@@ -103,6 +110,7 @@ def validate_hotspots(payload, catalog, *, as_of=None):
 def validate_chains(payload, hotspots, catalog, *, as_of=None):
     from src.research.attention_contracts import validate_flow_process
     chains = objects(payload.get('supply_chains'), 'supply_chains')
+    _validate_edge_evidence(chains, catalog)
     seen = set()
     for graph in chains:
         key = graph.get('hotspot_id')
@@ -132,7 +140,6 @@ def validate_chains(payload, hotspots, catalog, *, as_of=None):
             edge_ids.add(edge_id)
             text(edge.get('mechanism'), 'mechanism')
             days(edge.get('transmission_days'), 'transmission_days')
-            refs(edge.get('evidence_ids'), catalog)
             choice(edge.get('confidence'), {'low', 'medium', 'high'}, 'confidence')
             choice(edge.get('status'), {'SUPPORTED', 'HYPOTHESIS', 'UNVERIFIED'}, 'edge.status')
             strings(edge.get('constraints'), 'constraints')
@@ -147,6 +154,20 @@ def validate_chains(payload, hotspots, catalog, *, as_of=None):
     if seen != {g['id'] for g in hotspots}:
         raise ValueError('产业图未覆盖全部热点，缺资料应返回空图及解释')
     return chains
+
+
+def _validate_edge_evidence(chains, catalog):
+    """Report all edge citation defects together without changing the research."""
+    errors = []
+    for graph in chains:
+        for edge in objects(graph.get('edges'), 'edges'):
+            try:
+                refs(edge.get('evidence_ids'), catalog)
+            except ValueError as exc:
+                errors.append(f"supply_chains[{graph.get('hotspot_id')}].edges[{edge.get('id')}]: {exc}")
+    if errors:
+        raise ValueError('产业传导证据校验失败：' + '；'.join(errors)
+                         + '。HYPOTHESIS/UNVERIFIED 仍须引用事实起点；确无依据则移入 missing_information，不得补造或机械复制相邻边引用。')
 
 
 def _expectation_gaps(row, catalog):

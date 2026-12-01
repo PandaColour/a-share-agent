@@ -100,6 +100,45 @@ def run_selector(tmp_path, values):
     return result,calls
 
 
+def test_social_only_hotspots_report_all_missing_news_without_changing_payload():
+    from src.research.selection_contracts import validate_hotspots
+    values = payloads()['HOTSPOT']
+    first = values['hotspots'][0]
+    first['evidence_ids'] = ['social:1']
+    first['attention']['news_evidence_ids'] = []
+    first['attention']['social_evidence_ids'] = ['social:1']
+    second = deepcopy(first)
+    second.update(id='h2', name='另一个纯社交主题')
+    values['hotspots'].append(second)
+    before = deepcopy(values)
+    with pytest.raises(ValueError) as failure:
+        validate_hotspots(values, {'social:1': {'kind': 'social'}})
+    assert 'h1' in str(failure.value) and 'h2' in str(failure.value)
+    assert '新闻' in str(failure.value)
+    assert values == before
+
+
+def test_unverified_edges_report_all_missing_evidence_but_allow_unknown_elasticity():
+    from src.research.selection_contracts import validate_chains
+    values = payloads()
+    chains = values['INDUSTRY']
+    catalog = {'news:1': {'kind': 'news'}}
+    # An unknown elasticity may have no citations; the causal edge still has a factual anchor.
+    assert validate_chains(chains, values['HOTSPOT']['hotspots'], catalog)
+    edge = chains['supply_chains'][0]['edges'][0]
+    edge.update(status='UNVERIFIED', evidence_ids=[])
+    second = deepcopy(edge)
+    second['id'] = 'e2'
+    chains['supply_chains'][0]['edges'].append(second)
+    before = deepcopy(chains)
+    with pytest.raises(ValueError) as failure:
+        validate_chains(chains, values['HOTSPOT']['hotspots'], catalog)
+    message = str(failure.value)
+    assert 'h1' in message and 'e1' in message and 'e2' in message
+    assert '非空' in message and 'evidence_ids' in message
+    assert chains == before
+
+
 def test_four_roles_preserve_unpriced_industrial_hypothesis(tmp_path):
     result,calls=run_selector(tmp_path,payloads())
     assert [c.role for c in calls]==['HOTSPOT','INDUSTRY','COMPANY','SKEPTIC']

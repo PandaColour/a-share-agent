@@ -47,6 +47,44 @@ def test_config_rejects_invalid_concurrency(tmp_path):
             app_config.load_app_config()
 
 
+def test_five_stocks_run_together_with_sixth_queued(tmp_path):
+    from src.utils import app_config
+    symbols = [f'{number:06d}.SZ' for number in range(1, 7)]
+    (tmp_path/'hold_stock.json').write_text(json.dumps({
+        'hold_stocks': [{'symbol': code, 'buy_flag': 'watch'} for code in symbols]}))
+    config = tmp_path/'config.json'
+    config.write_text('{}')  # Exercise the default through the actual batch scheduler.
+    lock = threading.Lock()
+    first_wave = threading.Barrier(5)
+    active = peak = started = 0
+
+    def run(args, **kwargs):
+        nonlocal active, peak, started
+        with lock:
+            active += 1
+            started += 1
+            position = started
+            peak = max(peak, active)
+        try:
+            if position <= 5:
+                first_wave.wait(timeout=5)
+            symbol = kwargs['symbol']
+            return {'ok': True, 'data_identity': 'real', 'report_kind': 'prediction',
+                    'research_artifacts': str(tmp_path/symbol),
+                    'stocks': [{'symbol': symbol, 'monitor': True}], 'errors': []}
+        finally:
+            with lock:
+                active -= 1
+
+    args = SimpleNamespace(output_dir=str(tmp_path), as_of='2026-12-01', mode='hold')
+    with patch.object(app_config, 'CONFIG_PATH', config), patch(
+            'src.research.live_analysis._run_single_analysis', side_effect=run):
+        result = run_live_analysis(args, provider_factory=lambda code: object())
+    assert result['ok'] and result['concurrency'] == 5
+    assert peak == 5 and started == 6
+    assert {stock['symbol'] for stock in result['stocks']} == set(symbols)
+
+
 def test_desktop_reads_incremental_report_across_output_chunks(tmp_path):
     import codecs
     import os
