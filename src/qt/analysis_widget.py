@@ -55,7 +55,7 @@ class AnalysisWidget(QWidget):
         self.schedule_mode.setCurrentIndex(self.schedule_mode.findData('both'))
         self.schedule_mode.setToolTip('先选股，再完成全部持股分析，最后生成公众号草稿；任一分析阶段失败则不写稿。窗口需保持打开。')
         row.addWidget(self.schedule_mode)
-        for attr, maximum, value, suffix in [('hour_spin',23,7,' 时'), ('minute_spin',59,30,' 分'), ('second_spin',59,0,' 秒')]:
+        for attr, maximum, value, suffix in [('hour_spin',23,6,' 时'), ('minute_spin',59,15,' 分'), ('second_spin',59,0,' 秒')]:
             spin = QSpinBox()
             spin.setRange(0, maximum)
             spin.setValue(value)

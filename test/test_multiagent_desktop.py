@@ -128,6 +128,7 @@ assert window.stacked_widget.widget(3) is window.media_widget
 for prefix in ('src.qt.backtest_widget', 'src.qt.research_mode_widget', 'src.factors', 'src.utils.scheduler'):
     assert not any(name == prefix or name.startswith(prefix + '.') for name in sys.modules), prefix
 assert window.analysis_widget.controller.process is None
+assert (window.analysis_widget.hour_spin.value(), window.analysis_widget.minute_spin.value()) == (6, 15)
 assert not window.analysis_widget.timer.isActive()
 window.close()
 """
