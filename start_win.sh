@@ -6,6 +6,20 @@ PYTHON_BIN="${PYTHON_BIN:-$SCRIPT_DIR/.venv/bin/python}"
 
 cd "$SCRIPT_DIR"
 
+# 匹配本项目的 Python 入口，避免其他 Python 任务或 pgrep 自身被误认。
+ENTRY_PATTERN=$(printf '%s' "$SCRIPT_DIR/win_main.py" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+APP_PATTERN="^[^[:space:]]*[Pp]ython[^[:space:]]*[[:space:]]+(-u[[:space:]]+)?${ENTRY_PATTERN}([[:space:]]|$)"
+if EXISTING_PIDS=$(pgrep -f "$APP_PATTERN"); then
+    printf '应用已运行，PID：%s；跳过重复启动。\n' "$EXISTING_PIDS"
+    exit 0
+else
+    CHECK_STATUS=$?
+    if [ "$CHECK_STATUS" -ne 1 ]; then
+        printf '无法检查应用进程，停止启动以避免重复进程。\n' >&2
+        exit 1
+    fi
+fi
+
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     printf '找不到 Python：%s\n' "$PYTHON_BIN" >&2
     exit 1

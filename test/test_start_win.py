@@ -36,6 +36,7 @@ class StartWinTest(unittest.TestCase):
                          "PATH": str(root) + os.pathsep + os.environ["PATH"]},
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )
+                second = None
                 try:
                     try:
                         output, error = process.communicate(timeout=3)
@@ -55,7 +56,23 @@ class StartWinTest(unittest.TestCase):
                     self.assertIn("app ready", (root / "logs/win_main.log").read_text())
                     self.assertEqual((root / "caffeinate.args").read_text().splitlines(),
                                      ["-is", "-w", str(pid)])
+                    second = subprocess.Popen(
+                        [shell, str(root / 'start_win.sh')], cwd='/tmp', start_new_session=True,
+                        env={**os.environ, 'PYTHON_BIN':sys.executable,
+                             'PATH':str(root)+os.pathsep+os.environ['PATH']},
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    second_output, second_error = second.communicate(timeout=3)
+                    self.assertEqual(second.returncode, 0, second_error)
+                    self.assertIn('跳过重复启动', second_output)
+                    self.assertIn(str(pid), second_output)
+                    self.assertEqual(json.loads((root / 'started.json').read_text())[0], pid)
                 finally:
+                    if second is not None:
+                        try:
+                            os.killpg(second.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        second.communicate(timeout=3)
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
