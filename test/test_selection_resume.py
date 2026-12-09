@@ -276,3 +276,18 @@ def test_legacy_replay_proof_without_new_cutoff_audit_hash_is_still_readable(tmp
     audit['source_hashes'].pop('agents/hotspot/contract_validation.json',None)
     path.write_text(json.dumps(audit))
     load_selection_resume(second)
+
+
+def test_resume_accepts_v5_policy_without_news_and_rejects_unavailable_policy(tmp_path):
+    from src.research.selection_resume import load_selection_resume
+    source, snapshot = source_run(tmp_path)
+    snapshot.update(attention_version=5, news=[], evidence_ids=['policy:1'], policies=[
+        {'id': 'policy:1', 'kind': 'policy', 'data_identity': 'real',
+         'url': 'https://www.gov.cn/zhengce/example.htm', 'available_at': snapshot['as_of']}])
+    market = source/'base/market.json'
+    market.write_text(json.dumps(snapshot))
+    assert load_selection_resume(source)[0] == snapshot
+    snapshot['policies'][0]['available_at'] = '2026-11-21T00:00:00+08:00'
+    market.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match='政策'):
+        load_selection_resume(source)

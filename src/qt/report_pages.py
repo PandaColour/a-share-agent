@@ -6,7 +6,7 @@ import math
 import re
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, pyqtSignal, QDate
+from PyQt6.QtCore import Qt, pyqtSignal, QDate, QTimer
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTabWidget, QTextBrowser, QGroupBox, QListWidget, QListWidgetItem, QSplitter,
     QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QDateEdit, QMessageBox, QStyledItemDelegate)
@@ -16,6 +16,8 @@ from src.qt.holding_report import HoldingBrowser, holding_html, safe_chart_path,
 from src.qt.research_results_widget import DECISION_LABELS
 from src.research.desktop_report import validate_report
 from src.qt.selection_process import attention_table_html, selection_card_html
+from src.qt.market_attention_view import MarketAttentionView, background_html, evidence_details_html, topic_html
+from src.research.report_attention_context import attention_evidence_catalog, attention_topics_by_id, cited_evidence_ids
 from src.utils.app_config import get_output_dir
 from src.utils.hold_stock_io import set_stock_tracking_status, normalize_buy_flag, add_manual_stock, _shanghai_datetime
 from src.qt.watch_point import record_watch_point
@@ -49,7 +51,7 @@ RESEARCH_FIELD_LABELS = {
     'critical': '关键主张', 'reason': '依据', 'value': '数值', 'unit': '单位',
     'confidence': '证据把握程度', 'observables': '验证指标', 'constraints': '传导约束',
     'missing_information': '资料缺口', 'required_followup': '待补充核验',
-    'gate_reasons': '暂缓入池的原因', 'requested_verdict': '模型审核意见',
+    'gate_reasons': '待验证的原因', 'requested_verdict': '模型审核意见',
     'verdict': '最终审核结果', 'business_link': '公司业务关联',
     'transmission': '供需传导', 'expectation_gap': '预期差', 'timing': '证据时序',
     'tracking_priority': '观察优先级', 'observation_notes': '观察中的待验证事项',
@@ -162,7 +164,7 @@ def candidate_html(row, label):
     if review.get('requested_verdict') and review['requested_verdict'] != verdict:
         html += section('智能体原建议', research_value(review['requested_verdict']))
     if review.get('gate_reasons'):
-        title = '未通过的原因' if verdict in {'REJECT', 'REJECTED'} else '暂缓入池的原因'
+        title = '未通过的原因' if verdict in {'REJECT', 'REJECTED'} else '待验证的原因'
         html += section(title, research_value(review['gate_reasons']))
     if review.get('required_followup'):
         html += section('待补充核验', research_value(review['required_followup']))
@@ -247,19 +249,11 @@ class ReportPage(QWidget):
 class SelectionReportPage(ReportPage):
     def __init__(self, output_dir=None):
         super().__init__(output_dir, 'select', '选股分析')
-        actions = QHBoxLayout()
-        self.review_button = QPushButton('周末复盘')
-        self.review_button.clicked.connect(lambda: self.start_requested.emit('review'))
-        self.latest_review_button = QPushButton('最近复盘')
-        self.latest_review_button.clicked.connect(lambda: self.show_review())
-        actions.addWidget(self.review_button)
-        actions.addWidget(self.latest_review_button)
-        actions.addStretch()
-        self.layout.addLayout(actions)
-        self.review_dialog = None
         self.market_text = browser()
         self.market_text.setMaximumHeight(95)
         self.layout.addWidget(self.market_text)
+        self.market_attention = MarketAttentionView(browser)
+        self.layout.addWidget(self.market_attention)
         self.empty_label = QLabel('暂无热点报告')
         self.empty_label.setWordWrap(True)
         self.layout.addWidget(self.empty_label)
@@ -271,44 +265,6 @@ class SelectionReportPage(ReportPage):
         self.legacy_text.hide()
         self.layout.addWidget(self.legacy_text, 1)
         self.layout.addWidget(self.status_label)
-
-    def set_running(self, running):
-        super().set_running(running)
-        self.review_button.setEnabled(not running)
-
-    def show_review(self, report=None, path=None):
-        """Display persisted review text; never load agent-provided HTML resources."""
-        content = ''
-        html = None
-        if report is None:
-            path = self.output_dir / '复盘' / 'latest.json'
-            try:
-                report = json.loads(path.read_text(encoding='utf-8'))
-            except FileNotFoundError:
-                try:
-                    content = path.with_suffix('.md').read_text(encoding='utf-8')
-                except OSError:
-                    content = '暂无成功复盘，请点击「周末复盘」。'
-            except (OSError, ValueError) as exc:
-                content = f'复盘报告读取失败：{exc}'
-        if report is not None:
-            if not isinstance(report, dict) or report.get('ok') is not True or report.get('data_identity') != 'real' or report.get('report_kind') != 'review':
-                content = '复盘报告无效：仅显示成功的真实数据复盘。'
-            else:
-                from src.qt.weekend_report import weekend_review_html
-                html = weekend_review_html(report)
-        if self.review_dialog is None:
-            self.review_dialog = QDialog(self)
-            self.review_dialog.setWindowTitle('最近复盘')
-            self.review_dialog.resize(850, 650)
-            self.review_browser = browser()
-            QVBoxLayout(self.review_dialog).addWidget(self.review_browser)
-        if html is not None:
-            self.review_browser.setHtml(html)
-        else:
-            self.review_browser.setPlainText(content)
-        self.review_dialog.show()
-        self.review_dialog.raise_()
 
     def _clear_details(self):
         while self.hotspot_tabs.count():
@@ -325,6 +281,8 @@ class SelectionReportPage(ReportPage):
             self._clear_details()
             self.current_report = self.current_report_path = None
             self.market_text.clear()
+            self.market_text.setMaximumHeight(95)
+            self.market_attention.hide()
             self.source_label.setText('暂无成功的选股报告')
             self.status_label.clear()
             self.empty_label.setText('暂无成功的选股报告，请开始选股分析。')
@@ -335,7 +293,16 @@ class SelectionReportPage(ReportPage):
     def render_report(self, report, path=None):
         validate_report(report)
         self.set_source(report, path)
-        self.market_text.setHtml(section('当前注意力概览', report.get('market_summary')))
+        contextual = report.get('report_version', 1) >= 5
+        self.market_text.setMaximumHeight(150 if contextual else 95)
+        self.market_text.setHtml(background_html(report) if contextual else
+                                 section('当前注意力概览', report.get('market_summary')))
+        if contextual:
+            evidence_catalog = attention_evidence_catalog(report)
+            topics = attention_topics_by_id(report)
+            self.market_attention.render(report, evidence_catalog)
+        else:
+            self.market_attention.hide()
         self._clear_details()
         hotspots = report.get('hotspots')
         if not isinstance(hotspots, list) or (not hotspots and report.get('report_version', 1) < 2):
@@ -361,15 +328,21 @@ class SelectionReportPage(ReportPage):
         self.empty_label.setVisible(not hotspots)
         self.hotspot_tabs.setVisible(bool(hotspots))
         names = {hotspot['id']:hotspot['name'] for hotspot in hotspots}
-        evidence_catalog = {item['id']:item for item in report.get('news', []) + report.get('social_attention', [])}
-        for records in report.get('supplemental_evidence', {}).values():
-            evidence_catalog.update({item['id']:item for item in records})
+        if not contextual:
+            evidence_catalog = {item['id']:item for item in report.get('news', []) + report.get('social_attention', [])}
+            for records in report.get('supplemental_evidence', {}).values():
+                evidence_catalog.update({item['id']:item for item in records})
         for hotspot in hotspots:
             page = QWidget()
             layout = QVBoxLayout(page)
             page.analysis_text = browser()
             graphs = [graph for graph in report.get('supply_chains', []) if graph.get('hotspot_id') == hotspot.get('id')]
-            process_html = attention_table_html(hotspot, graphs, evidence_catalog)
+            process_html = attention_table_html(hotspot, graphs, evidence_catalog, contextual=contextual)
+            if contextual:
+                topic = topics.get(hotspot.get('topic_id'))
+                if topic:
+                    process_html += '<h3>主题研究背景</h3>' + topic_html(topic, evidence_catalog)
+                process_html += '<h3>热点事实来源</h3>' + evidence_details_html(cited_evidence_ids(hotspot), evidence_catalog)
             if hotspot.get('attention'):
                 process_html += '<h3>产业传导约束与时滞</h3>' + supply_chain_html(graphs)
             if not hotspot.get('attention'):
@@ -382,17 +355,20 @@ class SelectionReportPage(ReportPage):
             if not candidates:
                 content += '<p>该热点目前没有通过审核的候选股票。</p>'
             for row in candidates:
-                content += selection_card_html(row, names, '本轮入选')
+                content += selection_card_html(row, names, '今日新增 · 待验证' if row.get('selection_status') == 'PENDING' else '本轮入选')
+                if row.get('selection_status') == 'PENDING':
+                    content += section('尚待核验，是否持续跟踪由用户决定', research_value((row.get('review') or {}).get('gate_reasons') or row.get('missing_information')))
                 content += section('失效条件', '；'.join(row.get('invalidation_conditions', [])))
                 content += section('观察中的待验证事项', research_value(row.get('observation_notes', [])))
             for label, candidate_group in (('待验证', pending), ('未通过', rejected)):
                 for row in candidate_group:
                     refs = candidate_hotspot_ids(row)
-                    if hotspot.get('id') in refs:
+                    if hotspot.get('id') in refs and row['symbol'] not in stocks:
                         content += selection_card_html(row, names, label)
                         content += candidate_html(row, label)
             page.candidates_text.setHtml(content)
-            layout.addWidget(group('新闻与社交注意力 → 生产／消费传导', page.analysis_text), 3)
+            heading = '市场证据 → 生产／消费传导' if contextual else '新闻与社交注意力 → 生产／消费传导'
+            layout.addWidget(group(heading, page.analysis_text), 3)
             layout.addWidget(group('关联股票 · 端归属、选择理由与季度情景', page.candidates_text), 2)
             self.hotspot_tabs.addTab(page, hotspot.get('name') or hotspot.get('id', '热点'))
         return True
@@ -491,6 +467,14 @@ class HoldingReportPage(ReportPage):
         self.stock_title = QLabel('选择股票查看最新报告')
         self.stock_title.setStyleSheet('font-size:18px;font-weight:bold;')
         layout.addWidget(self.stock_title)
+        self.monitor_panel = browser()
+        self.monitor_panel.setMaximumHeight(210)
+        self.monitor_panel.setMinimumHeight(120)
+        layout.addWidget(self.monitor_panel)
+        self._intraday_results = {}
+        self._monitor_timer = QTimer(self)
+        self._monitor_timer.timeout.connect(self._refresh_intraday)
+        self._monitor_timer.start(30000)
         self.business_text = HoldingBrowser()
         self.prediction_text = browser()
         self.business_group = group('持股研究报告', self.business_text)
@@ -518,7 +502,8 @@ class HoldingReportPage(ReportPage):
         self.analysis_buttons = {}
         selected = 0
         for index, row in enumerate(rows):
-            item = QListWidgetItem(f"{row['symbol']}  {LABELS[pool_category(row)]}\n{row['name']}")
+            badge = " · 待验证" if row.get("selection_status") == "PENDING" else ""
+            item = QListWidgetItem(f"{row['symbol']}  {LABELS[pool_category(row)]}{badge}\n{row['name']}")
             item.setData(Qt.ItemDataRole.UserRole, row['symbol'])
             self.stock_list.addItem(item)
             widget = QWidget()
@@ -656,19 +641,54 @@ class HoldingReportPage(ReportPage):
         self.load_latest()
         self.pool_changed.emit()
 
+    def update_intraday(self, result):
+        self._intraday_results[result['symbol']] = result
+        item = self.stock_list.currentItem()
+        if item and item.data(Qt.ItemDataRole.UserRole) == result['symbol']:
+            selected = next((r for r in pool_stocks(self.output_dir) if r['symbol'] == result['symbol']), {})
+            self._show_intraday(selected)
+
+    def _show_intraday(self, selected):
+        from src.research.intraday_state import MonitorStore, episode_key, local_time
+        from src.qt.intraday_view import monitor_html
+        active = normalize_buy_flag(selected.get('buy_flag')) in {'watch','buy'}
+        self.monitor_panel.setVisible(active)
+        if not active:
+            return
+        store = MonitorStore(self.output_dir)
+        candidates = [self._intraday_results.get(selected['symbol'], {}), store.latest(selected)]
+        value = max((v for v in candidates if v.get('episode') == episode_key(selected)),
+                    key=lambda v:v.get('completed_at',''), default={})
+        history = store.history(selected, value.get('as_of', local_time().isoformat())[:10])
+        self.monitor_panel.setHtml(monitor_html(value, history))
+
+    def _refresh_intraday(self):
+        if not self.isVisible():
+            return
+        item = self.stock_list.currentItem()
+        if item:
+            try:
+                selected = next((r for r in pool_stocks(self.output_dir) if r['symbol'] == item.data(Qt.ItemDataRole.UserRole)), {})
+                self._show_intraday(selected)
+            except (OSError, ValueError, TypeError):
+                self.monitor_panel.setPlainText('股票池更新中，暂不刷新盘中信息')
+
     def _select_stock(self, item, _previous=None):
         self.business_text.clear()
+        self.monitor_panel.clear()
         self.prediction_text.clear()
         self.prediction_group.show()
         self.current_report = self.current_report_path = None
         self.status_label.clear()
         if item is None:
+            self.monitor_panel.hide()
             self.stock_title.setText('暂无股票')
             return
         symbol = item.data(Qt.ItemDataRole.UserRole)
         self.stock_title.setText(item.text().replace('\n', '  '))
         path, report = latest_report(self.output_dir, 'prediction', symbol)
         selected = next((row for row in pool_stocks(self.output_dir) if row['symbol'] == symbol), {})
+        self._show_intraday(selected)
         origin = selected.get('entry_origin') or {}
         manual = origin.get('selection_source') == 'manual'
         if manual and report:

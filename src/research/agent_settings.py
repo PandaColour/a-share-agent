@@ -8,7 +8,7 @@ import tempfile
 
 SUPPORTED_BACKENDS = ('codex', 'claude', 'dsh')
 SELECTION_ROLES = ('HOTSPOT', 'INDUSTRY', 'COMPANY', 'SKEPTIC')
-RESEARCH_ROLES = (*SELECTION_ROLES, 'PRICE', 'EVENT', 'FLOW', 'RISK', 'MEDIA')
+RESEARCH_ROLES = (*SELECTION_ROLES, 'PRICE', 'EVENT', 'FLOW', 'RISK', 'MEDIA', 'MONITOR')
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[2] / 'config' / 'research_agents.json'
 
 

@@ -1,3 +1,4 @@
+from test_tracking_async import wait_for_refresh
 import json
 import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
@@ -20,7 +21,7 @@ def test_watch_point_persists_resets_and_calculates_without_historical_query(tmp
     assert row['watch_price']==10 and row['watch_quote_date']=='2026-11-20'
     assert row['watch_started_at']=='2026-11-23T10:00:00+08:00'
     assert (row['cost'],row['purchase_date'])==(0,'')
-    now=calculate_tracking_metrics(row,QUOTE)
+    now=calculate_tracking_metrics(row,QUOTE,as_of='2026-11-23')
     assert now['profit_percent']==0 and now['holding_days']==0
     calls=[]
     def loader(symbol,**kw):
@@ -84,9 +85,11 @@ def test_update_watch_button_records_price_and_immediately_shows_zero(tmp_path,m
     def accept(self): self.quote=QUOTE;return QDialog.DialogCode.Accepted
     monkeypatch.setattr(WatchQuoteDialog,'exec',accept)
     w=HoldingsWidget(tmp_path)
+    wait_for_refresh(w)
     try:
         buttons=w.holdings_table.cellWidget(0,10).findChildren(QPushButton)
         next(b for b in buttons if b.text()=='更新观察点').click()
+        wait_for_refresh(w)
         row=json.loads(path.read_text())['hold_stocks'][0]
         assert row['watch_price']==10
         assert w.holdings_table.item(0,4).text()=='10.00'

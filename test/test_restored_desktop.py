@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,13 +17,13 @@ class RestoredDesktopTests(unittest.TestCase):
   with TemporaryDirectory() as temp:
    w=MainWindow(output_dir=temp,settings_path=Path(temp)/'agents.json');self.addCleanup(w.close)
    self.assertEqual(w.sidebar.width(),180)
-   self.assertEqual(w.PAGE_NAMES,['选股分析','持股分析','持股跟踪','自媒体','智能体配置','运行日志'])
-   self.assertEqual(w.stacked_widget.count(),6)
-   for index in range(6):
+   self.assertEqual(w.PAGE_NAMES,['选股分析','持股分析','持股跟踪','自媒体','智能体配置','运行日志','复盘'])
+   self.assertEqual(w.stacked_widget.count(),7)
+   for index in range(7):
     w.switch_page(index);self.assertEqual(w.stacked_widget.currentIndex(),index)
    for name in ('schedule_mode','schedule_btn','execute_now_btn','output_text'):
     self.assertTrue(hasattr(w.analysis_widget,name))
-   self.assertFalse(w.analysis_widget.timer.isActive())
+   self.assertTrue(w.analysis_widget.timer.isActive())
    self.assertFalse(hasattr(w.analysis_widget,'tabs'))
    self.assertFalse(hasattr(w.analysis_widget,'both_btn'))
    self.assertEqual(w.agent_settings_widget.default_combo.currentText(),'dsh')
@@ -32,7 +33,8 @@ class RestoredDesktopTests(unittest.TestCase):
    w=MainWindow(output_dir=temp,settings_path=Path(temp)/'agents.json',backend='claude');self.addCleanup(w.close)
    self.assertIn('claude',w.analysis_widget.agent_label.text())
    self.assertEqual(w.agent_settings_widget.default_combo.currentText(),'claude')
-   with patch.object(w.analysis_widget.controller,'start') as start:
+   with patch.object(w.analysis_widget.controller,'start') as start, patch('src.qt.analysis_widget.datetime') as clock:
+    clock.now.return_value=datetime(2026,11,23,7,30)
     w.analysis_widget.execute_now();self.assertEqual(start.call_args.args[0],'both')
     w.analysis_widget.schedule_mode.setCurrentIndex(1)
     w.analysis_widget.execute_scheduled_analysis();self.assertEqual(start.call_args.args[0],'hold')
@@ -50,7 +52,8 @@ class RestoredDesktopTests(unittest.TestCase):
     mapping=json.loads(cmd[cmd.index('--role-backends')+1])
     self.assertEqual(mapping['PRICE'],'codex')
     self.assertEqual(mapping['RISK'],'claude')
-    self.assertEqual(len(mapping),9)
+    from src.research.agent_settings import RESEARCH_ROLES
+    self.assertEqual(set(mapping),set(RESEARCH_ROLES))
     self.assertNotIn('--symbols',cmd)
  def test_controller_rejects_stale_report_and_cancels(self):
   from src.qt.analysis_controller import AnalysisController

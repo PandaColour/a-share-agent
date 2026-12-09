@@ -123,14 +123,27 @@ from src.qt.main_window import MainWindow
 app = QApplication([])
 window = MainWindow()
 assert window.stacked_widget.widget(0) is window.selection_page
-assert window.stacked_widget.count() == 6
+assert window.stacked_widget.count() == 7
+assert window.stacked_widget.widget(6) is window.review_page
 assert window.stacked_widget.widget(3) is window.media_widget
 for prefix in ('src.qt.backtest_widget', 'src.qt.research_mode_widget', 'src.factors', 'src.utils.scheduler'):
     assert not any(name == prefix or name.startswith(prefix + '.') for name in sys.modules), prefix
 assert window.analysis_widget.controller.process is None
 assert (window.analysis_widget.hour_spin.value(), window.analysis_widget.minute_spin.value()) == (6, 15)
+assert window.analysis_widget.timer.isActive()
+assert window.analysis_widget.schedule_btn.isChecked()
+assert window.analysis_widget.schedule_btn.text() == '停止定时'
+assert window.analysis_widget.schedule_mode.currentData() == 'both'
+assert window.analysis_widget.scheduled_time.toString('HH:mm:ss') == '06:15:00'
+assert not window.analysis_widget.schedule_mode.isEnabled()
+window.analysis_widget.schedule_btn.click()
 assert not window.analysis_widget.timer.isActive()
+assert window.analysis_widget.schedule_mode.isEnabled()
+window.analysis_widget.schedule_btn.click()
+assert window.analysis_widget.timer.isActive()
+assert window.analysis_widget.controller.process is None
 window.close()
+assert not window.analysis_widget.timer.isActive()
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

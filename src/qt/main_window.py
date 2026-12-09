@@ -11,10 +11,11 @@ from src.qt.analysis_widget import AnalysisWidget
 from src.qt.holdings_widget import HoldingsWidget
 from src.qt.report_pages import SelectionReportPage, HoldingReportPage
 from src.qt.report_repository import pool_stocks
+from src.qt.review_page import ReviewReportPage
 
 
 class MainWindow(QMainWindow):
-    PAGE_NAMES = ['选股分析', '持股分析', '持股跟踪', '自媒体', '智能体配置', '运行日志']
+    PAGE_NAMES = ['选股分析', '持股分析', '持股跟踪', '自媒体', '智能体配置', '运行日志', '复盘']
 
     def __init__(self, output_dir=None, symbols='', data_identity='real', backend=None, settings_path=None):
         super().__init__()
@@ -28,6 +29,11 @@ class MainWindow(QMainWindow):
         self.holdings_widget = HoldingsWidget(output_dir=self.analysis_widget.output_dir)
         self.selection_page = SelectionReportPage(self.analysis_widget.output_dir)
         self.hold_analysis_page = HoldingReportPage(self.analysis_widget.output_dir)
+        self.review_page = ReviewReportPage(self.analysis_widget.output_dir)
+        self.review_page.start_requested.connect(self.start_research)
+        self.review_page.stop_requested.connect(self.analysis_widget.stop_analysis)
+        self.analysis_widget.running_changed.connect(lambda running: self.review_page.set_running(
+            running, reviewing=self.analysis_widget._active_mode == "review"))
         from src.qt.single_stock_analysis import SingleStockAnalysis
         self.single_stock_analysis = SingleStockAnalysis(
             self.analysis_widget.output_dir, self.agent_settings_widget.get_settings, self)
@@ -41,13 +47,13 @@ class MainWindow(QMainWindow):
         self.media_widget.start_requested.connect(self.start_research)
         self.media_widget.stop_requested.connect(self.analysis_widget.stop_analysis)
         self.analysis_widget.running_changed.connect(lambda running: self.media_widget.set_running(
-            running, writing=self.analysis_widget._active_mode == "article"))
+            running, writing=self.analysis_widget._active_mode in {"article", "weekly_article"}))
         self.industry_widget = self.selection_page
         # Desktop CLI automation shares the same controller as both report pages.
         self.research_widget = self.analysis_widget
         self.stacked_widget = QStackedWidget()
         for page in (self.selection_page, self.hold_analysis_page, self.holdings_widget,
-                     self.media_widget, self.agent_settings_widget, self.analysis_widget):
+                     self.media_widget, self.agent_settings_widget, self.analysis_widget, self.review_page):
             self.stacked_widget.addWidget(page)
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -82,6 +88,17 @@ class MainWindow(QMainWindow):
             settings = self.agent_settings_widget.settings()
         self._settings_saved(settings)
         self.switch_page(0)
+        self.analysis_widget.schedule_btn.setChecked(True)
+        self.analysis_widget.toggle_schedule()
+        from src.qt.intraday_controller import IntradayController
+        self.intraday = IntradayController(self.analysis_widget.output_dir,
+            self.agent_settings_widget.get_settings, self)
+        self.intraday.result_ready.connect(self.holdings_widget.update_intraday)
+        self.intraday.result_ready.connect(self.hold_analysis_page.update_intraday)
+        self.intraday.status_changed.connect(self.holdings_widget.monitor_status.setText)
+        self.intraday.output.connect(self.analysis_widget.append_output)
+        self.holdings_widget.monitor_toggled.connect(self.intraday.set_enabled)
+        self.intraday.set_enabled(True)
 
     def create_sidebar(self):
         sidebar = QFrame()
@@ -100,7 +117,7 @@ class MainWindow(QMainWindow):
             QPushButton:checked {background-color:#3498db;border-left:4px solid #2980b9;}'''
         self.nav_buttons = {}
         for index, attr, label in ((0,'analysis_btn','🔬 选股分析'),(1,'hold_analysis_btn','📊 持股分析'),
-            (2,'holdings_btn','💼 持股跟踪'),(3,'media_btn','📱 自媒体'),(4,'agent_settings_btn','⚙ 智能体配置'),(5,'logs_btn','📋 运行日志')):
+            (2,'holdings_btn','💼 持股跟踪'),(6,'review_btn','📝 复盘'),(3,'media_btn','📱 自媒体'),(4,'agent_settings_btn','⚙ 智能体配置'),(5,'logs_btn','📋 运行日志')):
             button = QPushButton(label)
             button.setCheckable(True)
             button.setStyleSheet(style)
@@ -143,7 +160,7 @@ class MainWindow(QMainWindow):
         self.start_research('select')
 
     def start_research(self, mode='select'):
-        self.switch_page(3 if mode == 'article' else 0 if mode in {'select', 'review'} else 1)
+        self.switch_page(6 if mode == 'review' else 3 if mode in {'article', 'weekly_article'} else 0 if mode == 'select' else 1)
         self.analysis_widget.start_analysis(mode)
 
     def switch_page(self, index):
@@ -157,9 +174,11 @@ class MainWindow(QMainWindow):
         elif index == 1:
             self.hold_analysis_page.load_latest()
         elif index == 2:
-            self.holdings_widget.reload_pool()
+            self.holdings_widget.refresh_holdings()
         elif index == 3:
             self.media_widget.load_latest()
+        elif index == 6:
+            self.review_page.load_latest()
         self.statusBar().showMessage(f'当前页面: {self.PAGE_NAMES[index]}')
 
     def refresh_current(self):
@@ -172,6 +191,8 @@ class MainWindow(QMainWindow):
             self.holdings_widget.refresh_holdings()
         elif index == 3:
             self.media_widget.load_latest()
+        elif index == 6:
+            self.review_page.load_latest()
         self.statusBar().showMessage(f'已刷新: {self.PAGE_NAMES[index]}')
 
     def _settings_saved(self, settings):
@@ -203,7 +224,8 @@ class MainWindow(QMainWindow):
             self.media_widget.load_latest()
             return
         if report.get('report_kind') == 'review':
-            self.selection_page.show_review(report, path)
+            self.review_page.load_latest()
+            self.review_page.show_review(report, path)
             return
         self.selection_page.output_dir = Path(path).parent
         self.hold_analysis_page.output_dir = Path(path).parent
@@ -212,14 +234,20 @@ class MainWindow(QMainWindow):
         self.holdings_widget.reload_pool()
 
     def _pool_changed(self):
-        """Reflect saved positions immediately, without fetching market data in this action."""
+        """Show saved baselines first, then fetch prices in the shared background worker."""
         try:
-            self.holdings_widget.reload_pool()
+            self.holdings_widget.reload_pool(fetch_quotes=True)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.statusBar().showMessage(f'持股跟踪刷新失败：{exc}')
 
     def _analysis_finished(self, code):
-        if self.analysis_widget._active_mode == "article":
+        if self.analysis_widget._active_mode == "review":
+            self.holdings_widget.reload_pool()
+            self.hold_analysis_page.load_latest()
+            self.review_page.run_label.setText(self.analysis_widget.status_label.text())
+            self.statusBar().showMessage(self.analysis_widget.status_label.text())
+            return
+        if self.analysis_widget._active_mode in {"article", "weekly_article"}:
             if code == 0:
                 self.media_widget.load_latest()
             else:
@@ -233,9 +261,10 @@ class MainWindow(QMainWindow):
 
     def show_about(self):
         QMessageBox.about(self,'关于','A股多智能体研究系统\n保留原桌面布局与快捷键。\n'
-            'Codex / Claude / DSH · Tushare 默认数据源\nCtrl+1～6 切换页面 · F5 刷新 · Ctrl+Q 退出')
+            'Codex / Claude / DSH · Tushare 默认数据源\nCtrl+1～7 切换页面 · F5 刷新 · Ctrl+Q 退出')
 
     def closeEvent(self, event):
+        self.intraday.shutdown()
         self.single_stock_analysis.shutdown()
         self.holdings_widget.shutdown()
         self.analysis_widget.shutdown()

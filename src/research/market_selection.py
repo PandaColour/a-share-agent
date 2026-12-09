@@ -16,17 +16,22 @@ from src.utils.app_config import load_app_config
 from src.research.contracts.task import AgentTask
 from src.research.selection_contracts import validate_hotspots, validate_chains, validate_candidates, validate_reviews
 from src.research.selection_evidence import base_catalog, add_supplements, evidence_index, attach_thesis
-from src.research.selection_shapes import SHAPES
+from src.research.selection_shapes import selection_shape
 from src.research.agent_settings import SELECTION_ROLES, validate_agent_settings
 
 
 class MarketSelectionAgents:
-    def __init__(self, output_dir, *, settings, runtime=None, resume_dir=None, review_feedback=None, financial_collector=None):
+    def __init__(self, output_dir, *, settings, runtime=None, resume_dir=None, review_feedback=None,
+                 financial_collector=None, operating_collector=None):
         settings = validate_agent_settings(settings)
         self.output_dir = Path(output_dir)
         self.runtime = runtime or AgentRuntime()
         from src.research.selection_financials import collect_financial_baselines
         self.financial_collector = financial_collector or collect_financial_baselines
+        from src.research.ths_operating import collect_operating
+        self.operating_collector = operating_collector
+        if operating_collector is None and runtime is None:
+            self.operating_collector = collect_operating
         self.review_feedback = review_feedback or {'status':'UNAVAILABLE','lessons':[]}
         self.supplemental_evidence = {}
         self.role_backends = {role:settings['role_backends'].get(role, settings['default_backend']) for role in SELECTION_ROLES}
@@ -67,7 +72,6 @@ class MarketSelectionAgents:
                 relative = Path(original).relative_to(self._resume_info['resume_from'])/'result.json'
                 atomic_write_text(task_dir/'result.json', self._read_frozen_file(relative))
                 self.stage_attempts.append(audit)
-                self._record_payload(role, payload, catalog)
                 print(f'[选股/{role}] 读取已归档真实返回，重新执行当前业务校验', flush=True)
                 return payload
             self._resume_active = False
@@ -75,7 +79,8 @@ class MarketSelectionAgents:
             snapshot_id=snapshot['snapshot_id'], as_of=snapshot['as_of'], output_dir=str(task_dir),
             agent_type=self.role_backends[role], timeout_seconds=None,
             metadata={'research_symbols':[row['ts_code'] for row in snapshot['universe']],
-                      'live_research':self._live_research})
+                      'live_research':self._live_research,
+                      **({'allow_payload_file': True} if snapshot.get('attention_version', 4) >= 5 else {})})
         context = dict(context, evidence_index=evidence_index(catalog, self._evidence_cutoff),
                        research_timing={'mode': 'live' if self._live_research else 'fixed',
                            'snapshot_as_of': snapshot['as_of'], 'evidence_cutoff': self._evidence_cutoff,
@@ -86,17 +91,26 @@ class MarketSelectionAgents:
         save('inputs/context.json', context)
         save('inputs/evidence_catalog.json', list(catalog.values()))
         save('inputs/base_data.json', snapshot)
-        template = dict(task_id=task.task_id, snapshot_id=task.snapshot_id, as_of=task.as_of, **SHAPES[role])
+        version = snapshot.get('attention_version', 4)
+        template = dict(task_id=task.task_id, snapshot_id=task.snapshot_id, as_of=task.as_of, **selection_shape(role, version))
+        if context.get('major_events'):
+            from src.research.event_context import EVENT_ASSESSMENT_SHAPE
+            template['event_assessments'] = EVENT_ASSESSMENT_SHAPE
+            if role == 'SKEPTIC':
+                template['reviews'][0]['event_assessments'] = EVENT_ASSESSMENT_SHAPE
+        prompt_context = context
+        if version >= 5:
+            from src.research.selection_input_package import write_input_package
+            prompt_context = write_input_package(task_dir, context, catalog, role=role)
         prompt = render_prompt('market_selection', instruction=render_prompt('select_' + role.lower()),
             shape=json.dumps(template, ensure_ascii=False),
-            context=json.dumps(context, ensure_ascii=False, separators=(',', ':'), allow_nan=False))
+            context=json.dumps(prompt_context, ensure_ascii=False, separators=(',', ':'), allow_nan=False))
         print(f'[选股/{role}] 开始独立产业研究', flush=True)
         self.stage_attempts.append({'origin':'executed', 'role':role, 'task_id':task.task_id,
                                     'workspace':str(task_dir), 'repair_attempt':repair})
         result = self.runtime.execute(task, message=prompt)
         if result.status.value != 'SUCCESS' or not result.payload:
             raise RuntimeError(f'{role} 选股失败：{getattr(result, "error_message", None) or result.status}')
-        self._record_payload(role, result.payload, catalog)
         return result.payload
 
     def _record_payload(self, role, payload, catalog):
@@ -117,6 +131,15 @@ class MarketSelectionAgents:
             folder = role.lower() + (f'-repair-{attempt}' if attempt else '')
             audit = self.output_dir/'agents'/folder/'contract_validation.json'
             try:
+                self._record_payload(role, payload, catalog)
+                if context.get('major_events'):
+                    from src.research.major_events import validate_event_assessments
+                    validate_event_assessments(payload, context['major_events'], set(catalog))
+                    if role == 'SKEPTIC':
+                        for review in payload.get('reviews', []):
+                            linked = context.get('stock_major_events', {}).get(review.get('symbol'), [])
+                            if linked:
+                                validate_event_assessments(review, linked, set(catalog))
                 result = validate(payload)
             except ValueError as exc:
                 # A changed upstream answer invalidates every downstream archived reply.
@@ -134,6 +157,13 @@ class MarketSelectionAgents:
                     'validated_at':self.clock().isoformat()}, indent=2))
                 return result
 
+    def _validate_hotspot_stage(self, payload, catalog, version):
+        result = validate_hotspots(payload, catalog, as_of=self._evidence_cutoff, version=version)
+        if version >= 5:
+            from src.research.attention_topics import validate_topic_payload
+            validate_topic_payload(payload, catalog, self._evidence_cutoff)
+        return result
+
     def _advance_cutoff(self, snapshot):
         if not self._live_research:
             return
@@ -146,22 +176,60 @@ class MarketSelectionAgents:
         # collected_at remain intact; fixed replay must never advance this.
         self._evidence_cutoff = now.isoformat()
 
+    def _collect_operating(self, candidates, catalog, snapshot):
+        if not self._live_research or self.operating_collector is None:
+            return []
+        from src.research.evidence_scope import evidence_available_at, is_business_evidence
+        records, sources = [], []
+        for candidate in candidates:
+            symbol = candidate['symbol']
+            record, source = self.operating_collector(symbol, self.output_dir/'operating_verification')
+            records.append((symbol, record))
+            sources.append(source)
+        if candidates:
+            self._advance_cutoff(snapshot)
+        for (symbol, record), source in zip(records, sources):
+            if record and is_business_evidence(record, symbol) and evidence_available_at(record, self._evidence_cutoff):
+                catalog[record['id']] = record
+                source['evidence_ids'] = [record['id']]
+        return sources
+
     def select(self, snapshot):
         self._evidence_cutoff = (self._resume_info or {}).get('resume_research_cutoff', snapshot['as_of'])
         self._live_research = snapshot.get('collection_mode') == 'live' and not self._fixed_replay
         if self._resume_snapshot is not None and snapshot != self._resume_snapshot:
             raise ValueError('续跑输入与已核验的冻结快照不一致')
-        if snapshot.get('data_identity') != 'real' or not snapshot.get('news') or not snapshot.get('market'):
+        version = 5 if snapshot.get('attention_version') == 5 else 4
+        if snapshot.get('data_identity') != 'real' or not (snapshot.get('news') or (version >= 5 and snapshot.get('policies'))) or not snapshot.get('market'):
             raise ValueError('选股需要真实大盘与最新新闻，禁止模拟或空资料')
         universe = {row['ts_code']:row for row in snapshot['universe']}
         if not universe:
             raise ValueError('真实上市股票目录为空')
         catalog = base_catalog(snapshot)
+        from src.research.major_events import build_major_events, link_stock_events
+        all_events = build_major_events(list(catalog.values()), self._evidence_cutoff)
+        major_events = all_events[:12]
+        from src.research.review_scope import filter_review_feedback, hotspot_names
         base = {'market':snapshot['market'], 'news':snapshot['news'],
                 'social_attention':snapshot.get('social_attention', []),
-                'attention_sources':snapshot.get('attention_sources', []), 'review_feedback':self.review_feedback}
+                'attention_sources':snapshot.get('attention_sources', []), 'review_feedback':filter_review_feedback(self.review_feedback),
+                'major_events':major_events,
+                'major_event_coverage':{'candidates':len(all_events), 'included':len(major_events),
+                    'note':'优先展示近期重大事件；候选规则非全市场穷举，完整新闻仍可审阅，遗漏不等于没有风险'}}
+        if version >= 5:
+            base.update({key:snapshot.get(key, [] if key != 'us_market_context' else {}) for key in (
+                'commentary','policies','overseas_market','context_sources','attention_history','concept_directory','us_market_context')})
+            base['attention_history'] = [{k:v for k,v in entry.items() if k != 'evidence_catalog'}
+                                         for entry in snapshot.get('attention_history', [])]
+            base['attention_version'] = 5
         summary, hotspots = self._validated_stage('HOTSPOT', snapshot, base, catalog,
-                                                  lambda p:validate_hotspots(p, catalog, as_of=self._evidence_cutoff))
+                                                  lambda p:self._validate_hotspot_stage(p, catalog, version))
+        attention = {}
+        if version >= 5:
+            from src.research.attention_topics import assemble_attention
+            attention = assemble_attention(self.role_reports['HOTSPOT'], hotspots, snapshot, catalog, self._evidence_cutoff)
+            base.update(attention)
+        base['review_feedback'] = filter_review_feedback(self.review_feedback, hotspots=hotspot_names({'hotspots':hotspots}))
         chains = self._validated_stage('INDUSTRY', snapshot, dict(base, hotspots=hotspots), catalog,
                                        lambda p:validate_chains(p, hotspots, catalog, as_of=self._evidence_cutoff))
         directory = {}
@@ -170,22 +238,44 @@ class MarketSelectionAgents:
         candidates = self._validated_stage('COMPANY', snapshot, dict(base, hotspots=hotspots, supply_chains=chains,
             listed_stocks_by_industry=directory), catalog,
             lambda p:validate_candidates(p, hotspots, chains, universe, catalog, as_of=self._evidence_cutoff))
+        base['review_feedback'] = filter_review_feedback(self.review_feedback, symbols=[r['symbol'] for r in candidates],
+            hotspots=hotspot_names({'hotspots':hotspots}))
         self.financial_collector(candidates, catalog, self.output_dir/'financial_verification', snapshot['as_of'])
+        operating_sources = self._collect_operating(candidates, catalog, snapshot)
+        stock_major_events = {row['symbol']:link_stock_events(all_events, row, self._evidence_cutoff)
+                              for row in candidates}
         # Fresh host financial evidence invalidates a replayed SKEPTIC approval.
         self._resume_active = False
         reviews = self._validated_stage('SKEPTIC', snapshot, dict(base, hotspots=hotspots, supply_chains=chains,
-            proposals=candidates), catalog,
+            proposals=candidates, operating_sources=operating_sources,
+            stock_major_events=stock_major_events), catalog,
             lambda p:validate_reviews(p, candidates, catalog, as_of=self._evidence_cutoff))
         accepted, pending, rejected = [], [], []
         for row in candidates:
-            candidate = attach_thesis(row, reviews[row['symbol']], hotspots, chains, catalog)
+            attention_context = None
+            if version >= 5:
+                topic_ids = {h.get('topic_id') for h in hotspots if h['id'] in row['hotspot_ids']}
+                attention_context = {'market_context': attention['market_context'],
+                    'attention_topics': [t for t in attention['attention_topics'] if t['topic_id'] in topic_ids]}
+            candidate = attach_thesis(row, reviews[row['symbol']], hotspots, chains, catalog,
+                                      attention_context=attention_context)
+            candidate['major_events'] = stock_major_events[row['symbol']]
+            candidate['thesis']['major_events'] = deepcopy(candidate['major_events'])
             candidate['thesis'].update(as_of=self._evidence_cutoff, snapshot_as_of=snapshot['as_of'], snapshot_id=snapshot['snapshot_id'])
             {'APPROVE':accepted, 'PENDING':pending, 'REJECT':rejected}[candidate['review']['verdict']].append(candidate)
+        if version >= 5:
+            frozen = self.output_dir/'evidence_catalog.json'
+            atomic_write_text(frozen, json.dumps(list(catalog.values()), ensure_ascii=False, indent=2))
+            package = {'path':str(frozen.resolve()), 'sha256':sha256(frozen.read_bytes()).hexdigest()}
+            for candidate in accepted + pending + rejected:
+                candidate['thesis']['shared_evidence_package'] = dict(package)
         for hotspot in hotspots:
             hotspot['selected_symbols'] = [r['symbol'] for r in accepted if hotspot['id'] in r['hotspot_ids']]
-        return {'market_summary':summary, 'hotspots':hotspots, 'supply_chains':chains, 'report_version':4,
+        return {'market_summary':summary, 'hotspots':hotspots, 'supply_chains':chains, 'report_version':version, **attention,
+                'major_events':major_events, 'major_event_coverage':base['major_event_coverage'],
+                'event_assessments':{role:payload.get('event_assessments', []) for role,payload in self.role_reports.items()},
                 'snapshot_as_of':snapshot['as_of'], 'research_cutoff':self._evidence_cutoff,
                 'selected_stocks':accepted, 'pending_candidates':pending, 'rejected_candidates':rejected,
                 'research_theses':[r['thesis'] for r in accepted+pending+rejected],
-                'reviews':list(reviews.values()), 'supplemental_evidence':self.supplemental_evidence,
+                'reviews':list(reviews.values()), 'operating_sources':operating_sources, 'supplemental_evidence':self.supplemental_evidence,
                 'stage_attempts':self.stage_attempts}

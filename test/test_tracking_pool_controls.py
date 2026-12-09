@@ -116,37 +116,40 @@ def test_row_buttons_cancel_and_update_selected_stock(app, tmp_path):
 
 
 def test_review_button_and_latest_view_are_safe(app, tmp_path):
-    from src.qt.report_pages import SelectionReportPage
+    from src.qt.review_page import ReviewReportPage
     directory = tmp_path / '复盘'; directory.mkdir()
     (directory / 'latest.json').write_text(json.dumps({'ok': True, 'data_identity': 'real', 'report_kind': 'review',
         'summary': '<img src="file:///secret">', 'lessons': [{'topic': '供需', 'observation': '尚未兑现'}], 'limitations': ['样本不足']}))
-    page = SelectionReportPage(tmp_path)
+    page = ReviewReportPage(tmp_path)
     try:
         modes = []
         page.start_requested.connect(modes.append)
-        page.review_button.click()
+        page.start_button.click()
         assert modes == ['review']
-        page.latest_review_button.click()
+        page.refresh_button.click()
         assert '<img src="file:///secret">' in page.review_browser.toPlainText()
         assert '尚未兑现' in page.review_browser.toPlainText()
         page.set_running(True)
-        assert not page.review_button.isEnabled()
+        assert not page.start_button.isEnabled()
     finally:
         page.close()
 
 
-def test_main_routes_review_and_refreshes_holdings_without_market_calls(app, tmp_path):
+def test_main_routes_review_and_refreshes_holdings_in_background(app, tmp_path):
     from src.qt.main_window import MainWindow
     write_pool(tmp_path, [{'symbol': '000001.SZ', 'buy_flag': 'watch', 'cost': 0, 'purchase_date': ''}])
     window = MainWindow(output_dir=tmp_path, settings_path=tmp_path / 'agents.json')
     try:
         with patch.object(window.analysis_widget, 'start_analysis') as start:
-            window.selection_page.review_button.click()
+            window.review_page.start_button.click()
             start.assert_called_once_with('review')
-            assert window.stacked_widget.currentIndex() == 0
-        with patch('src.qt.holdings_widget.collect_tracking_metrics') as quote:
+            assert window.stacked_widget.currentWidget() is window.review_page
+        from src.research.tracking_metrics import calculate_tracking_metrics
+        with patch('src.qt.holdings_widget.collect_tracking_metrics', side_effect=lambda rows: [calculate_tracking_metrics(r) for r in rows]) as quote:
             window.hold_analysis_page.pool_changed.emit()
-            quote.assert_not_called()
+            from test_tracking_async import wait_for_refresh
+            wait_for_refresh(window.holdings_widget)
+            quote.assert_called_once()
         assert window.holdings_widget.holdings_table.rowCount() == 1
         assert window.holdings_widget.holdings_table.item(0, 9).text() == '观察'
         window.analysis_widget.running_changed.emit(True)
@@ -154,7 +157,7 @@ def test_main_routes_review_and_refreshes_holdings_without_market_calls(app, tmp
         report = {'ok': True, 'data_identity': 'real', 'report_kind': 'review', 'summary': '真实核验', 'stocks': []}
         window._report_ready(report, str(tmp_path / '复盘' / 'latest.json'))
         assert window.selection_page.output_dir == tmp_path
-        assert '真实核验' in window.selection_page.review_browser.toPlainText()
+        assert '真实核验' in window.review_page.review_browser.toPlainText()
     finally:
         window.close()
 

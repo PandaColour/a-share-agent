@@ -3,13 +3,13 @@ from copy import deepcopy
 import math
 
 from src.research.report_narratives import validate_business_model
-from src.research.evidence_scope import evidence_matches_symbol, evidence_available_at
+from src.research.evidence_scope import BUSINESS_APIS, evidence_matches_symbol, evidence_available_at
 
 HOTSPOT_TYPES = {'REAL_DEMAND', 'SUPPLY_CHANGE', 'CAPEX', 'POLICY', 'FINANCIAL_EVENT', 'SPECULATION'}
 CLAIM_KINDS = {'FACT', 'INFERENCE', 'HYPOTHESIS'}
 CHECKS = ('business_link', 'transmission', 'expectation_gap', 'timing')
 ADMISSION_CHECKS = ('business_link', 'transmission', 'timing')
-COMPANY_APIS = {'stock_company', 'fina_mainbz', 'fina_indicator', 'announcement_text'}
+COMPANY_APIS = BUSINESS_APIS
 DISCLOSURE_APIS = {'fina_mainbz', 'announcement_text'}
 
 
@@ -68,24 +68,31 @@ def scoped(record, symbol):
     return evidence_matches_symbol(record, symbol)
 
 
-def validate_hotspots(payload, catalog, *, as_of=None):
+def validate_hotspots(payload, catalog, *, as_of=None, version=4):
     from src.research.attention_contracts import validate_attention
     summary = text(payload.get('market_summary'), 'market_summary')
     groups = objects(payload.get('hotspots'), 'hotspots')
     missing_news = []
     for g in groups:
         g['evidence_ids'] = refs(g.get('evidence_ids'), catalog)
-        if not any(catalog[r].get('kind') == 'news' for r in g['evidence_ids']):
+        if not any(catalog[r].get('kind') in ({'news', 'policy'} if version >= 5 else {'news'}) for r in g['evidence_ids']):
             missing_news.append(f"{g.get('id')}（{g.get('name')}）")
     if missing_news:
         raise ValueError('热点缺少实际新闻证据：' + '、'.join(missing_news)
-                         + '；纯社交主题只能列为背景/待核实线索，补到相关真实新闻后再纳入 hotspots，禁止拿无关新闻凑引用')
+                         + '；正式主题需相关真实新闻（v5也接受官方政策原文）；纯评论/社交保留待核实线索，禁止无关证据凑数')
     seen = set()
+    topic_ids = {topic['id'].strip() for topic in objects(payload.get('attention_topics', []), 'attention_topics')
+                 if isinstance(topic.get('id'), str)} if version >= 5 else set()
     for g in groups:
         key = text(g.get('id'), 'hotspot.id')
         if key in seen:
             raise ValueError('热点 ID 重复')
         seen.add(key)
+        if version >= 5 and g.get('attention_topic_id') is not None:
+            topic_id = text(g['attention_topic_id'], 'attention_topic_id')
+            if topic_id not in topic_ids:
+                raise ValueError('attention_topic_id 必须指向已声明的市场线索')
+            g['attention_topic_id'] = topic_id
         for k in ('name', 'heat_reason'):
             g[k] = text(g.get(k), k)
         choice(g.get('hotspot_type'), HOTSPOT_TYPES, 'hotspot_type')
@@ -99,7 +106,7 @@ def validate_hotspots(payload, catalog, *, as_of=None):
             choice(claim.get('kind'), CLAIM_KINDS, 'claim.kind')
             refs(claim.get('evidence_ids'), catalog)
         strings(g.get('missing_information'), 'missing_information')
-        validate_attention(g, catalog, as_of)
+        validate_attention(g, catalog, as_of, version=version)
         unavailable = _unavailable_references(g, catalog, as_of)
         if unavailable:
             raise ValueError('热点引用在研究截止时点不可得或时间未知，须移除相关事实并披露缺口：' + ', '.join(sorted(unavailable)))
@@ -117,7 +124,10 @@ def validate_chains(payload, hotspots, catalog, *, as_of=None):
         if key not in {g['id'] for g in hotspots} or key in seen:
             raise ValueError('产业图 hotspot_id 未知或重复')
         seen.add(key)
-        validate_flow_process(graph, catalog)
+        try:
+            validate_flow_process(graph, catalog)
+        except ValueError as exc:
+            raise ValueError(f'supply_chains[{key}]: {exc}') from exc
         if _unavailable_references(graph, catalog, as_of):
             raise ValueError('产业过程引用在研究截止时点不可得或时间未知')
         nodes = objects(graph.get('nodes'), 'nodes')
@@ -136,7 +146,10 @@ def validate_chains(payload, hotspots, catalog, *, as_of=None):
             edge_id = text(edge.get('id'), 'edge.id')
             if (edge_id in edge_ids or edge.get('from_node') not in ids or edge.get('to_node') not in ids
                     or edge.get('from_node') == edge.get('to_node')):
-                raise ValueError('产业关系节点或边无效')
+                raise ValueError(
+                    f'supply_chains[{key}].edges[{edge_id}]: 产业关系节点或边无效；'
+                    f'from_node={edge.get("from_node")!r}, to_node={edge.get("to_node")!r}, '
+                    f'已定义节点={sorted(ids)}，检查重复边、自环及未定义节点，不能为缩短输出删除仍被引用的节点')
             edge_ids.add(edge_id)
             text(edge.get('mechanism'), 'mechanism')
             days(edge.get('transmission_days'), 'transmission_days')

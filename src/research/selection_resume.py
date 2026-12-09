@@ -7,10 +7,31 @@ from pathlib import Path
 import re
 
 from src.research.agent_settings import SELECTION_ROLES
+from src.research.evidence_scope import evidence_available_at
 from src.research.industrial_evidence import cutoff_datetime
 from src.utils.hold_stock_io import validate_stock_symbol
 
 _IDENTITY_FIELDS = {'task_id', 'snapshot_id', 'as_of', 'stock_code'}
+
+
+def _validate_frozen_news(snapshot):
+    news = snapshot.get('news')
+    if not isinstance(news, list):
+        raise ValueError('续跑冻结快照缺少 news 列表')
+    if not all(isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'] for row in news):
+        raise ValueError('续跑冻结新闻缺少证据 ID')
+    if snapshot.get('attention_version') != 5:
+        if not news:
+            raise ValueError('续跑冻结快照缺少非空 news')
+        return
+    policies = snapshot.get('policies', [])
+    if not isinstance(policies, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id'].strip()
+            or row.get('kind') != 'policy' or row.get('data_identity') != 'real' for row in policies):
+        raise ValueError('续跑冻结政策证据身份或 ID 无效')
+    if not news and not any(row.get('available_at') and (row.get('url') or row.get('source_url'))
+                            and evidence_available_at(row, snapshot['as_of']) for row in policies):
+        raise ValueError('续跑冻结快照缺少新闻或在截止时点可得的官方政策证据')
 
 
 def _source_bytes(root, relative, expected_hash=None):
@@ -92,11 +113,10 @@ def _load_selection_resume(run_dir, ancestors):
         cutoff_datetime(snapshot['as_of'])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError('续跑快照 as_of 无效') from exc
-    for key, kind in (('market', dict), ('news', list), ('universe', list)):
+    for key, kind in (('market', dict), ('universe', list)):
         if not isinstance(snapshot.get(key), kind) or not snapshot[key]:
             raise ValueError(f'续跑冻结快照缺少非空 {key}')
-    if not all(isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'] for row in snapshot['news']):
-        raise ValueError('续跑冻结新闻缺少证据 ID')
+    _validate_frozen_news(snapshot)
     for row in snapshot['universe']:
         if not isinstance(row, dict):
             raise ValueError('续跑上市股票目录无效')

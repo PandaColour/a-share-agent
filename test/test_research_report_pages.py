@@ -175,7 +175,7 @@ def test_pending_candidates_show_host_gate_reasons_even_after_model_approval(app
     try:
         page.render_report(report)
         content = page.hotspot_tabs.widget(0).candidates_text.toPlainText()
-        assert '暂缓入池的原因' in content
+        assert '待验证的原因' in content
         assert '缺少多期价格与业务证据对比' in content
         assert '证据时序检查为 未知' in content
     finally:
@@ -310,3 +310,28 @@ def test_selection_page_omits_pool_counts_from_research_process(app,tmp_path):
         assert '当前注意力概览' in content
     finally:
         page.close()
+
+
+def test_pending_admission_shows_once_with_gaps_and_holding_badge(app, tmp_path):
+    from src.qt.report_pages import SelectionReportPage, HoldingReportPage
+    report = selection()
+    row = report['stocks'][0]
+    row.update(selection_status='PENDING', buy_flag='watch', hotspot_ids=['h0'],
+               review={'verdict':'PENDING', 'gate_reasons':['业务占比尚待核验']})
+    report['pending_candidates'] = [dict(row)]
+    page = SelectionReportPage(tmp_path)
+    holding = None
+    try:
+        page.render_report(report)
+        content = page.hotspot_tabs.widget(0).candidates_text.toPlainText()
+        assert '今日新增 · 待验证' in content
+        assert '业务占比尚待核验' in content
+        assert content.count('为什么选择') == 1
+        (tmp_path/'hold_stock.json').write_text(json.dumps({'hold_stocks':[row]}))
+        holding = HoldingReportPage(tmp_path)
+        holding.load_latest()
+        assert '待验证' in holding.stock_list.item(0).text()
+        assert set(holding.row_actions[row['symbol']]) == {'buy'}
+    finally:
+        page.close()
+        if holding: holding.close()

@@ -34,7 +34,8 @@ def prepare_hotspots(context, selected, holdings):
             row = known[symbol]
             roles = [r for r in row.get('hotspot_roles') or [] if r.get('hotspot_id') == hotspot.get('id')]
             links.append(dict(symbol=symbol, name=row.get('name') or symbol, roles=roles,
-                              discovery_label=holdings.get(symbol, {}).get('discovery_label', '入池日期待补')))
+                              discovery_label=holdings.get(symbol, {}).get('discovery_label', '入池日期待补'),
+                              selection_status=row.get('selection_status'), review=row.get('review')))
         hotspot['stock_links'] = links
     return context
 
@@ -74,20 +75,22 @@ def validate_cards(text, context):
     cards = text.get('hotspots')
     if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
         raise ValueError('hotspots 必须逐热点返回图解卡片')
+    if len(cards) > 3:
+        raise ValueError('公众号最多展示 3 个精选热点')
     ids = [c.get('id') for c in cards]
-    if any(not isinstance(key, str) for key in ids) or len(ids) != len(set(ids)) or set(ids) != set(sources):
-        raise ValueError('必须覆盖所有已选出股票的热点，不能遗漏、重复或增添热点')
+    if any(not isinstance(key, str) for key in ids) or len(ids) != len(set(ids)) or ids != list(sources):
+        raise ValueError('必须按输入顺序覆盖精选热点，不能遗漏、重复、增添热点或打乱股票优先顺序')
     for card in cards:
         source = sources[card['id']]
-        for key, limit in [('headline', 34), ('tension', 55), ('evidence_note', 60),
-                           ('production', 40), ('consumption', 40), ('next_step', 45)]:
+        for key, limit in [('headline', 34), ('tension', 160), ('evidence_note', 120),
+                           ('production', 160), ('consumption', 160), ('next_step', 100)]:
             _short(card, key, limit)
         for key in ('production', 'consumption', 'next_step'):
             _without_editorial_date(card[key])
         model = card.get('business_model')
         if not isinstance(model, dict):
             raise ValueError('每个热点都必须解释商业模式')
-        for key, limit in [('payer', 22), ('product', 22), ('revenue', 26), ('bottleneck', 28)]:
+        for key, limit in [('payer', 50), ('product', 50), ('revenue', 80), ('bottleneck', 80)]:
             _short(model, key, limit)
             _without_editorial_date(model[key])
         if not isinstance(card.get('metrics'), list) or len(card['metrics']) > 4:
@@ -103,6 +106,11 @@ def validate_cards(text, context):
             quote = _short(metric, 'quote', 250)
             if quote not in facts or value not in quote or label not in quote:
                 raise ValueError('数字、口径标签、引用原句必须逐字匹配该热点已核验资料')
+        visible = ''.join(card[k] for k in ('tension', 'evidence_note', 'production', 'consumption', 'next_step'))
+        visible += ''.join(model[k] for k in ('payer', 'product', 'revenue', 'bottleneck'))
+        visible += ''.join(m['value'] + m['label'] for m in card['metrics'])
+        if len(visible) > 300:
+            raise ValueError('每个热点正文合计最多 300 字，请保留生产消费逻辑并精简重复说明')
         query = card.get('image_query', '')
         if not isinstance(query, str) or len(query) > 80 or '\n' in query:
             raise ValueError('image_query 为不超过80字的主题检索词，不填网址')
@@ -116,7 +124,7 @@ def validate_cards(text, context):
         if [r.get('symbol') for r in entries] != [r['symbol'] for r in context[section]]:
             raise ValueError('公众号股票集合/顺序与核验名单不一致')
         for row in entries:
-            _short(row, 'reason', 36)
+            _short(row, 'reason', 90 if section == 'new_stocks' else 50)
             _without_editorial_date(row['reason'])
     for row, source in zip(text['new_stocks'], context['new_stocks']):
         h = sources.get(row.get('hotspot_id')) if isinstance(row.get('hotspot_id'), str) else None

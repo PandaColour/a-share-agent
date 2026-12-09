@@ -27,7 +27,8 @@ def test_only_verified_past_feedback_loaded(tmp_path):
     path, _ = feedback_files(tmp_path)
     result = load_review_feedback(tmp_path,'2026-11-21')
     assert result['status'] == 'AVAILABLE' and result['source_report'] == str(path)
-    assert result['lessons'][0]['adjustment'] == '增加交付核验'
+    assert result['lessons'] == []
+    assert result['pending_lessons'][0]['adjustment'] == '增加交付核验'
     assert load_review_feedback(tmp_path,'2026-11-19')['status'] == 'AFTER_CUTOFF'
     path.write_text('{}')
     assert load_review_feedback(tmp_path,'2026-11-21')['status'] == 'INVALID'
@@ -48,7 +49,7 @@ def test_selection_agents_receive_feedback_at_each_stage(tmp_path):
     from src.research.market_selection import MarketSelectionAgents
     outputs = payloads()
     calls = []
-    feedback = {'status':'AVAILABLE','lessons':[{'adjustment':'REVIEW_SENTINEL'}]}
+    feedback = {'status':'AVAILABLE','lessons':[{'adjustment':'REVIEW_SENTINEL','level':'GENERAL','symbols':[],'hotspots':[]}]}
     def execute(task, *, message):
         assert 'REVIEW_SENTINEL' in message
         calls.append(task.role)

@@ -11,3 +11,10 @@
 评估失效时必须区分 CURRENT_COUNTEREVIDENCE（已有事实推翻原前提）与 FUTURE_CHECK_PENDING（未来催化未发生/未到期）。缺少招标搜索结果不能证明不存在招标；后者必须 PENDING，不得单独判 INVALIDATED。若原提案遗漏当时已公开财报，应明确“入池前资料核验缺口”，而不是“入池后新变化”。历史报告对照独立于原始假设是否缺失；即使 entry_review=UNKNOWN，也必须比较 previous_reports 中已有预测，不因后来点击观察而丢掉此前研究。
 
 旧版记录兼容：当 original_thesis 为空但 longitudinal.selection_record 有值，必须读取 reason、source_path、recorded_at。original_logic 要复述这份已保存的选股理由并注明来源；不能只写“资料不足”。is_original_admission=false 表示这是最早可追溯报告或当前股票池里的理由，不保证是首次入池版本，recorded_at 也不是首次入池日期。entry_review.status 仍为 UNKNOWN，但 changes_since_entry 必须实际对照已有理由及 previous_reports：哪项业务前提获支持、哪些出现反证、此前预测与最新完整行情有何差异，明确比较起止日期；日期不明时称“已存报告以来”，不称“入池以来”。不能以档案缺失跳过对照，不把旧观点当新证据，不重复罗列缺档提示。selection_record.source_type=MANUAL 则明确用户主动选择，未提交产业假设，由本轮独立研究。
+
+如 holding_evidence.records 中有同公司 ths_operating，优先读取其完整证据文件，用原口径、单位和报告期比较产量、销量、库存及客户/供应商集中度，把事实与生产、消费假设逐项对应。区分报告期、已核验披露时间和 F10 页面本次采集时间，只有披露时点另有证据支持才能把经营事实认定为入池后新增。匿名披露仅支持集中度判断，身份未知。用 sources 和 missing_sections 披露未取得的经营证据。
+
+输出前检查引用集合：本股顶层 evidence_ids 必须汇总本股 entry_review、thesis_assessment、hotspot_activation 等子结构实际使用的证据 ID，且每个 ID 都在本股允许白名单中。不能只在 entry_review 引用某个 ID、却漏掉本股顶层引用；不要为了凑齐集合加入未读取或不支持结论的证据。
+
+经营数字必须逐项保留原指标、单位、报告期和累计/期末/当季口径。三季报中“报告期内”的数字须核对原表头与上下文，不自动等于第三季度单季；同比增减必须有上年同口径值，产量高于销量只是产销差额，不能据此称“量增”。最后结论和周/月理由也必须遵守同一口径。
+missing_sections 仅表示该条来源未覆盖的分项；例如 segments 缺失不等于同花顺经营来源不可用，也不等于其他官方来源未披露业务分部。

@@ -22,6 +22,7 @@ class AnalysisWidget(QWidget):
         self.data_identity = "real"
         self._active_mode = "select"
         self._article_after_hold = False
+        self._scheduled_cleanup = False
         self._latest_run_report = None
         self.settings_provider = settings_provider or (lambda: {"default_backend":"dsh", "role_backends":{}})
         self.controller = AnalysisController(output_dir, self)
@@ -53,7 +54,7 @@ class AnalysisWidget(QWidget):
         self.schedule_mode.addItem('持股后写公众号', 'hold')
         self.schedule_mode.addItem('选股 → 持股 → 公众号', 'both')
         self.schedule_mode.setCurrentIndex(self.schedule_mode.findData('both'))
-        self.schedule_mode.setToolTip('先选股，再完成全部持股分析，最后生成公众号草稿；任一分析阶段失败则不写稿。窗口需保持打开。')
+        self.schedule_mode.setToolTip('定时：周一至周五执行所选任务，周六执行复盘 → 公众号，周日跳过。手动执行不受星期限制。窗口需保持打开。')
         row.addWidget(self.schedule_mode)
         for attr, maximum, value, suffix in [('hour_spin',23,6,' 时'), ('minute_spin',59,15,' 分'), ('second_spin',59,0,' 秒')]:
             spin = QSpinBox()
@@ -92,13 +93,14 @@ class AnalysisWidget(QWidget):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
-    def start_analysis(self, mode="select", output_dir=None, *, resume_selection_run=None, write_article_after=False):
+    def start_analysis(self, mode="select", output_dir=None, *, resume_selection_run=None, write_article_after=False, cleanup_after_article=False):
         if self.controller.is_running:
             return
         if output_dir:
             self.controller.output_dir = Path(output_dir).resolve()
         self._active_mode = mode
-        self._article_after_hold = write_article_after and mode in {"hold", "both"}
+        self._scheduled_cleanup = False
+        self._article_after_hold = write_article_after and mode in {"hold", "both", "review"}
         self._latest_run_report = None
         self.append_output(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] 开始 {mode} 分析\n")
         self.status_label.setText("正在执行多智能体分析…")
@@ -106,6 +108,8 @@ class AnalysisWidget(QWidget):
             settings = self.settings_provider()
             self.agent_label.setText('本次多智能体研究 · 默认 '+settings['default_backend']+' · 角色分工见「智能体配置」')
             options = {"resume_selection_run": resume_selection_run} if resume_selection_run else {}
+            if cleanup_after_article:
+                options['cleanup_after_article'] = True
             if not self.controller.start(mode, settings=settings, data_identity="real", **options):
                 self._article_after_hold = False
                 self.status_label.setText('未启动分析，请查看运行日志；可能已有同股任务正在执行。')
@@ -131,12 +135,15 @@ class AnalysisWidget(QWidget):
 
     def _report_ready(self, report, path):
         self._latest_run_report = report
-        if report.get('mode') in {'select', 'hold', 'both', 'review', 'article'}:
+        if report.get('mode') in {'select', 'hold', 'both', 'review', 'article', 'weekly_article'}:
             self._active_mode = report['mode']
         self.report_ready.emit(report, path)
 
     def _finished(self, code):
         write_next = code == 0 and self._article_after_hold
+        article_mode = "weekly_article" if self._active_mode == "review" else "article"
+        scheduled_cleanup = self._scheduled_cleanup
+        self._scheduled_cleanup = False
         self._article_after_hold = False
         self._set_running(False)
         if code == 0:
@@ -145,6 +152,7 @@ class AnalysisWidget(QWidget):
                 "hold": "持股分析完成 · 一周与一月预测已更新",
                 "both": "选股及持股分析完成 · 股票池与周月预测已更新",
                 "article": "公众号草稿已生成 · 请到自媒体页面查看",
+                "weekly_article": "复盘公众号已生成 · 请到自媒体页面查看",
                 "review": "周末复盘完成 · 预测对照与经验已保存",
             }[self._active_mode])
             if (self._active_mode in {"hold", "both"} and self._latest_run_report is not None
@@ -153,11 +161,11 @@ class AnalysisWidget(QWidget):
         elif code == 130:
             self.status_label.setText("分析已停止 · 已完成的报告已保留")
         else:
-            self.status_label.setText("本次分析存在失败 · 已完成的个股报告会保留，请查看运行日志")
+            self.status_label.setText("复盘公众号生成失败 · 复盘已保留，可单独重试写作" if self._active_mode == "weekly_article" else "本次分析存在失败 · 已完成的个股报告会保留，请查看运行日志")
         self.analysis_finished.emit(code)
         if write_next:
-            self.append_output("\n[定时流程] 全部持股分析完成，开始生成公众号草稿\n")
-            self.start_analysis("article")
+            self.append_output("\n[定时流程] " + ("周末复盘完成，开始生成复盘公众号\n" if article_mode == "weekly_article" else "全部持股分析完成，开始生成公众号草稿\n"))
+            self.start_analysis(article_mode, cleanup_after_article=scheduled_cleanup)
 
     def toggle_schedule(self):
         enabled = self.schedule_btn.isChecked()
@@ -169,7 +177,7 @@ class AnalysisWidget(QWidget):
             self.last_execution_date = datetime.now().date() if QTime.currentTime() >= self.scheduled_time else None
             self.timer.start(1000)
             self.schedule_btn.setText("停止定时")
-            self.schedule_status_label.setText(f"每天 {self.scheduled_time.toString('HH:mm:ss')} 执行{self.schedule_mode.currentText()}（窗口需保持打开）")
+            self.schedule_status_label.setText(f"{self.scheduled_time.toString('HH:mm:ss')} · 周一至周五：{self.schedule_mode.currentText()}；周六：复盘 → 公众号；周日：不执行（窗口需保持打开）")
         else:
             self.timer.stop()
             self.scheduled_time = None
@@ -185,8 +193,15 @@ class AnalysisWidget(QWidget):
             self.execute_scheduled_analysis()
 
     def execute_scheduled_analysis(self):
-        self.schedule_status_label.setText(f"最近执行：{datetime.now():%Y-%m-%d %H:%M:%S} · {self.schedule_mode.currentText()}")
-        self.start_analysis(self.schedule_mode.currentData(), write_article_after=True)
+        now = datetime.now()
+        if now.weekday() == 6:
+            return
+        weekend_review = now.weekday() == 5
+        mode = 'review' if weekend_review else self.schedule_mode.currentData()
+        label = '周末复盘' if weekend_review else self.schedule_mode.currentText()
+        self.schedule_status_label.setText(f"最近执行：{now:%Y-%m-%d %H:%M:%S} · {label}")
+        self.start_analysis(mode, write_article_after=True)
+        self._scheduled_cleanup = not weekend_review and self._article_after_hold
 
     def execute_now(self):
         self.start_analysis(self.schedule_mode.currentData(), write_article_after=True)

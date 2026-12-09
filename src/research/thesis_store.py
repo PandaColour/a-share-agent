@@ -78,10 +78,15 @@ def archive_report_theses(report, output_dir):
                 raise ValueError('候选与研究假设股票代码不一致')
             required_status = {'stocks': 'ACTIVE', 'selected_stocks': 'ACTIVE',
                                'pending_candidates': 'PENDING', 'rejected_candidates': 'REJECTED'}[group]
+            admitted_pending = group in {'stocks', 'selected_stocks'} and row.get('selection_status') == 'PENDING'
+            if admitted_pending:
+                required_status = 'PENDING'
             if source.get('status') != required_status:
                 raise ValueError(f'{group}: 候选与假设审核状态不一致')
-            if group in {'stocks', 'selected_stocks'} and (source.get('review') or {}).get('verdict') != 'APPROVE':
-                raise ValueError('股票池只接受审核通过的 ACTIVE 假设')
+            if group in {'stocks', 'selected_stocks'}:
+                expected_verdict = 'PENDING' if admitted_pending else 'APPROVE'
+                if (source.get('review') or {}).get('verdict') != expected_verdict:
+                    raise ValueError('新增股票必须保留匹配的假设状态和审核结论')
             item = archive_thesis(source, output_dir)
             row['thesis'] = dict(item, publication_state='PUBLISHED')
             row.update({key: item[key] for key in ('thesis_id', 'version', 'thesis_ref')})

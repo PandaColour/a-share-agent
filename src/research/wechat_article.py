@@ -13,6 +13,7 @@ from src.agents.runtime import AgentRuntime
 from src.research.agent_settings import resolve_agent_settings
 from src.research.contracts.task import AgentTask
 from src.research.desktop_report import validate_report
+from src.research.report_attention_context import attention_evidence_catalog, attention_topics_by_id, cited_evidence_ids
 from src.research.run_workspace import create_run_workspace, save_base
 from src.utils.hold_stock_io import atomic_write_text, holding_analysis_eligible, validate_stock_symbol
 
@@ -22,6 +23,10 @@ SIGNALS = {'上升买入', '高点卖出'}
 
 def today():
     return datetime.now(ZONE).date().isoformat()
+
+
+def default_article_mode(day=None):
+    return 'weekly_article' if datetime.fromisoformat(day or today()).weekday() == 5 else 'article'
 
 
 def article_path(root, day=None):
@@ -52,6 +57,40 @@ def discovery_label(row, day):
     except (TypeError, ValueError):
         pass
     return '入池日期待补'
+
+
+def _article_market_context(context, selection):
+    if not context['hotspots']:
+        raise ValueError('本轮没有可用于公众号的已核验热点，市场线索仍待核验或采集不足')
+    catalog = attention_evidence_catalog(selection)
+    topics = attention_topics_by_id(selection)
+
+    def evidence(value):
+        records = []
+        for key in dict.fromkeys(cited_evidence_ids(value)):
+            if key not in catalog:
+                continue
+            row = catalog[key]
+            excerpt = {field: row[field] for field in (
+                'id', 'kind', 'title', 'name', 'source', 'api', 'symbol', 'url', 'source_url', 'issuer',
+                'stage', 'policy_stage', 'published_at', 'time_precision', 'available_at',
+                'session_date', 'reference_session_date', 'asset_type', 'currency', 'close', 'change_pct',
+                'artifact_path') if field in row}
+            body = row.get('content') or row.get('summary')
+            if isinstance(body, str) and body:
+                excerpt['source_excerpt'] = body[:1600]
+            records.append(excerpt)
+        return records
+
+    for hotspot in context['hotspots']:
+        topic = topics.get(hotspot.get('topic_id'))
+        if topic is not None:
+            hotspot['attention_topic'] = topic
+        hotspot['evidence'] = evidence(hotspot)
+    market = selection.get('market_context', {})
+    return dict(context, market_context=market, market_context_evidence=evidence(market),
+                context_sources=selection.get('context_sources', []),
+                us_market_context=selection.get('us_market_context', {}))
 
 
 def collect_article_inputs(root, day=None):
@@ -112,6 +151,20 @@ def collect_article_inputs(root, day=None):
         holdings[symbol] = {'symbol':symbol, 'name':row.get('name', pool_row.get('name',symbol)),
                             'conclusion':conclusion, 'discovery_label':discovery_label(pool_row, day), 'tracking_status':('buy' if pool_row.get('buy_flag') is True else pool_row.get('buy_flag')),
                             'generated_at':report['generated_at']}
+        from src.research.wechat_tracking import tracking_summary
+        snapshot = None
+        artifacts = report.get('research_artifacts')
+        if artifacts:
+            path = (Path(artifacts)/'base'/'snapshot.json').resolve()
+            if path.is_relative_to(root):
+                if path.is_file():
+                    try:
+                        snapshot = read_source(path, '持股行情快照')
+                    except ValueError:
+                        pass
+                else:
+                    sources.append({'path':str(path), 'sha256':None})
+        holdings[symbol]['tracking_performance'] = tracking_summary(pool_row, report, snapshot)
     for attempt in attempts:
         stamp = _stamp(attempt.get('generated_at') or attempt.get('started_at') or attempt['as_of'])
         kind = attempt.get('report_kind')
@@ -126,13 +179,10 @@ def collect_article_inputs(root, day=None):
         row = selected.get(symbol, pool_row)
         is_selection = symbol in selected or (pool_row.get('selection_reason') and origin.get('hotspot_context'))
         if is_selection and origin.get('selection_source') != 'manual' and _day(pool_row.get('first_selected_at')) == day:
-            new.append({key:row.get(key) for key in ('symbol','name','selection_reason','hotspot_roles','business_model','next_stage_catalyst')}
+            new.append({key:row.get(key) for key in ('symbol','name','selection_reason','hotspot_roles','business_model','next_stage_catalyst','selection_status','review','missing_information')}
                        | {'holding_conclusion':holdings[symbol]['conclusion'], 'discovery_label':holdings[symbol]['discovery_label']})
-    new_symbols = {r['symbol'] for r in new}
-    tracking = [holdings[symbol] for symbol, r in eligible.items()
-                if (r.get('buy_flag') is True or r.get('buy_flag') in {'buy','watch'})
-                and symbol not in new_symbols]
-    hotspots = [h for h in selection.get('hotspots',[]) if set(h.get('selected_symbols',[])) & selected.keys()]
+    hotspots = [dict(h, supply_chains=[g for g in selection.get('supply_chains', []) if g.get('hotspot_id') == h.get('id')])
+                for h in selection.get('hotspots', [])]
     # Earlier same-day admissions remain today's new stocks even after a later selection run.
     seen_hotspots = {(h['name'], h.get('heat_reason')) for h in hotspots}
     for row in new:
@@ -144,10 +194,15 @@ def collect_article_inputs(root, day=None):
                 hotspots.append(dict(hotspot, selected_symbols=[row['symbol']]))
                 seen_hotspots.add(key)
     from src.research.wechat_cards import prepare_hotspots
-    return prepare_hotspots({'as_of':day, 'selection_task_id':selection['task_id'], 'hotspots':hotspots,
-            'new_stocks':new, 'tracking_signals':tracking, 'holding_count':len(holdings),
+    context = prepare_hotspots({'as_of':day, 'selection_task_id':selection['task_id'], 'hotspots':hotspots,
+            'new_stocks':new, 'holding_count':len(holdings),
             'tracking_count':sum(r.get('buy_flag') in {'buy','watch',True} for r in eligible.values()),
             'sources':sources}, selected, holdings)
+    from src.research.wechat_topics import select_article_topics
+    context = select_article_topics(context, holdings)
+    if selection.get('report_version', 1) >= 5:
+        return _article_market_context(context, selection)
+    return context
 
 
 def validate_article_text(text, context):
@@ -234,6 +289,10 @@ def run_article(args, *, runtime=None):
     day = today()
     if getattr(args,'as_of',None) and _day(args.as_of) != day:
         raise ValueError('公众号只允许使用今天的研究结果')
+    if default_article_mode(day) == 'weekly_article':
+        from src.research.weekly_article import run_weekly_article
+        print('[自媒体] 周六使用复盘公众号，不读取当天选股报告', flush=True)
+        return run_weekly_article(args, runtime=runtime)
     root = Path(args.output_dir).resolve()
     print('[自媒体] 核验今天选股、股票池和逐股持股报告',flush=True)
     context = collect_article_inputs(root, day)
@@ -251,6 +310,7 @@ def run_article(args, *, runtime=None):
                              output_dir=str(work/'agents'/'media'/f'attempt-{attempt+1}'),agent_type=backend,
                              snapshot_ref=str(work/'base'/'article_inputs.json'),timeout_seconds=None)
             prompt = render_prompt('wechat_article',context=json.dumps(context,ensure_ascii=False),correction=correction)
+            print(f'[自媒体] {backend} 开始写作，第 {attempt + 1} 次尝试', flush=True)
             result = runtime.execute(task,message=prompt)
             if getattr(result.status,'value',result.status) != 'SUCCESS' or not result.payload:
                 raise RuntimeError('自媒体 Agent 未完成：'+str(result.error_message or '无有效返回'))
@@ -262,9 +322,20 @@ def run_article(args, *, runtime=None):
             except ValueError as exc:
                 if attempt: raise
                 correction = '前次内容校验失败，请纠正：'+str(exc)
+                print(f'[自媒体] 内容校验未通过，正在修正：{exc}', flush=True)
         from src.research.wechat_images import collect_images
+        print('[自媒体] 文案校验通过，开始收集配图并生成 DOCX', flush=True)
         assets = collect_images(text['hotspots'], work/'images')
-        return publish_article(root, work, context, result.payload, backend=backend, assets=assets)
+        report = publish_article(root, work, context, result.payload, backend=backend, assets=assets)
+        print('[自媒体] DOCX 已保存', flush=True)
+        if getattr(args, 'cleanup_after_article', False):
+            from src.research.process_retention import cleanup_process_files
+            try:
+                cleaned = cleanup_process_files(root, day=day)
+                print(f"[过程清理] {cleaned['status']}：删除 {cleaned['deleted_count']} 个文件，释放 {cleaned['deleted_bytes']/1024**3:.2f} GB；结论与经验已保留", flush=True)
+            except Exception as exc:
+                print(f'[过程清理] 未完成：{exc}；公众号已保存', flush=True)
+        return report
     finally:
         from src.research.wechat_cleanup import cleanup_article_work
         cleanup_article_work(work)

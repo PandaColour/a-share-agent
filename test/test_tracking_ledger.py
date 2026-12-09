@@ -3,6 +3,7 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pytest
 from src.utils import hold_stock_io as pool
+from test_tracking_async import wait_for_refresh
 
 
 def test_sell_reselection_starts_new_cycle_and_preserves_history(tmp_path):
@@ -68,9 +69,11 @@ def test_quote_uses_completed_session_and_reports_no_data():
     class Client:
         def query(self,api,params,fields):
             calls.append((api,params))
+            if api=='trade_cal':
+                return [{'cal_date':'20261123','is_open':1,'pretrade_date':'20261120'}]
             return [{'ts_code':'000001.SZ','trade_date':'20261120','close':10}]
-    q=fetch_tracking_quote('000001.SZ',as_of='2026-11-23T10:00:00+08:00',client=Client())
-    assert q['date']=='2026-11-20' and calls[0][1]['end_date']=='20261122'
+    q=fetch_tracking_quote('000001.SZ',as_of='2026-11-23T16:00:00+08:00',client=Client())
+    assert q['date']=='2026-11-20' and calls[1][1]['end_date']=='20261123'
     class Empty:
         def query(self,*args): return []
     with pytest.raises(ValueError,match='无可用'):
@@ -88,6 +91,7 @@ def test_tracking_ui_filters_and_edit_saves_or_cancels(tmp_path):
           {'symbol':'600001.SH','buy_flag':'sell'}, {'symbol':'600002.SH','buy_flag':''}]
     path.write_text(json.dumps({'hold_stocks':rows}))
     widget=HoldingsWidget(output_dir=tmp_path)
+    wait_for_refresh(widget)
     try:
         assert widget.holdings_table.rowCount()==2
         assert widget.holdings_table.cellWidget(0,10).findChildren(QPushButton)[0].text()=='修改'
@@ -100,6 +104,7 @@ def test_tracking_ui_filters_and_edit_saves_or_cancels(tmp_path):
         with patch.object(TrackingStatusDialog,'exec',return_value=QDialog.DialogCode.Accepted), \
              patch.object(TrackingStatusDialog,'values',return_value=('sell',None,None)):
             widget.holdings_table.cellWidget(0,10).findChildren(QPushButton)[0].click()
+        wait_for_refresh(widget)
         assert json.loads(path.read_text())['hold_stocks'][0]['buy_flag']=='sell'
         assert widget.holdings_table.rowCount()==1 and changes==[1]
     finally:
@@ -121,6 +126,7 @@ def test_refresh_is_background_and_failed_quotes_do_not_become_cost(tmp_path,mon
         return [calculate_tracking_metrics(r) for r in rows]
     monkeypatch.setattr(ui,'collect_tracking_metrics',collect)
     widget=ui.HoldingsWidget(tmp_path)
+    wait_for_refresh(widget)
     widget.refresh_holdings()
     assert not widget.refresh_btn.isEnabled()
     loop=QEventLoop();widget._worker.finished.connect(loop.quit);QTimer.singleShot(3000,loop.quit);loop.exec()
@@ -146,9 +152,9 @@ def test_navigation_during_refresh_accepts_unchanged_pool(tmp_path,monkeypatch):
         gate.wait(2)
         return [calculate_tracking_metrics(r,{'price':12,'date':'2026-11-23','source':'test fixture'}) for r in rows]
     monkeypatch.setattr(ui,'collect_tracking_metrics',collect)
-    widget=ui.HoldingsWidget(tmp_path);widget.refresh_holdings();widget.reload_pool()
+    widget=ui.HoldingsWidget(tmp_path);wait_for_refresh(widget);widget.refresh_holdings();widget.reload_pool()
     loop=QEventLoop();widget._worker.finished.connect(loop.quit);QTimer.singleShot(3000,loop.quit)
-    gate.set();loop.exec()
+    gate.set();loop.exec();wait_for_refresh(widget)
     try: assert widget.holdings_table.item(0,5).text()=='12.00'
     finally: widget.close()
 
@@ -189,12 +195,14 @@ def test_tracking_displays_latest_valid_same_stock_conclusion(tmp_path):
     (directory/'2026-11-23.json').write_text(json.dumps(report('2026-11-23','上升买入')))
     (tmp_path/'full_analysis.json').write_text(json.dumps(report('2026-11-24','高点卖出',False)))
     w=HoldingsWidget(tmp_path)
+    wait_for_refresh(w)
     try:
-        col=next(i for i in range(w.holdings_table.columnCount()) if w.holdings_table.horizontalHeaderItem(i).text()=='最新结论')
+        col=next(i for i in range(w.holdings_table.columnCount()) if w.holdings_table.horizontalHeaderItem(i).text()=='日级结论')
         item=w.holdings_table.item(0,col)
         assert '上升买入' in item.text() and '2026-11-23' in item.text()
         assert '对应股票理由' in item.toolTip()
         (directory/'2026-11-23.json').write_text(json.dumps(report('2026-11-23','高点卖出',symbol='600000.SH')))
         w.reload_pool()
+        wait_for_refresh(w)
         assert '下探等待' in w.holdings_table.item(0,col).text()
     finally: w.close()

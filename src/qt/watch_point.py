@@ -25,7 +25,7 @@ class WatchQuoteDialog(QDialog):
         super().__init__(parent)
         self.symbol=symbol;self.stamp=stamp;self.quote=None;self.error=None
         self.setWindowTitle('记录观察点');layout=QVBoxLayout(self)
-        layout.addWidget(QLabel(f'{symbol} 正在获取最新完整收盘行情…\n成功后保存价格、行情日期及本次操作时间。'))
+        layout.addWidget(QLabel(f'{symbol} 正在获取最新价格（闭市使用收盘价）…\n成功后保存价格、行情日期及本次操作时间。'))
         cancel=QPushButton('取消');cancel.clicked.connect(self.reject);layout.addWidget(cancel)
     def exec(self):
         worker=WatchQuoteWorker(self.symbol,self.stamp);_WORKERS.add(worker)

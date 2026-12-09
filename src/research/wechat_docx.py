@@ -105,12 +105,18 @@ def build_article_docx(report, assets=None):
         pp=format_cell(table.rows[0].cells[i],i,'0F2743',True);run(pp,label,9.5,'FFFFFF',True)
     repeat=OxmlElement('w:tblHeader');table.rows[0]._tr.get_or_add_trPr().append(repeat)
     for idx,(row,src) in enumerate(zip(t['tracking_signals'],context['tracking_signals'])):
+        from src.research.wechat_tracking import tracking_labels
+        start, change, color = tracking_labels(src)
         rr=table.add_row();cant=OxmlElement('w:cantSplit');rr._tr.get_or_add_trPr().append(cant)
         for i,value in enumerate((src['name'],src['conclusion']['label'],row['reason'])):
             pp=format_cell(rr.cells[i],i,'FFFFFF' if idx%2==0 else 'F2F5F8')
             run(pp,value,9.5,'263849',i==0)
             if i==0 and src.get('discovery_label'):
                 run(pp,'\n'+src['discovery_label'],8,'77818C')
+            if i==0:
+                run(pp,'\n'+start,7.5,'77818C')
+            elif i==1:
+                run(pp,'\n'+change,8,color.lstrip('#'))
     if not t['tracking_signals']:
         rr=table.add_row();merged=rr.cells[0].merge(rr.cells[-1]);run(merged.paragraphs[0],'暂无其他跟踪股票',9.5)
     foot=p('研究观察，不代表收益承诺',8,'8A7A58',after=0)
@@ -135,15 +141,18 @@ def _embed_report(data, report):
     """Keep preview metadata inside the DOCX so no JSON sidecar is needed."""
     ns = 'http://schemas.openxmlformats.org/package/2006/relationships'
     metadata = {key:report[key] for key in ('ok','report_kind','mode','data_identity','task_id','as_of','generated_at','stocks','errors','text','backend') if key in report}
-    metadata['article_version'] = 5 if report['text'].get('layout') == 'hotspot-cards' else 4
+    metadata['article_version'] = 6 if report['text'].get('layout') == 'weekly-review' else 5 if report['text'].get('layout') == 'hotspot-cards' else 4
     if report.get('illustrations'):
         metadata['illustrations'] = report['illustrations']
     context = report['inputs']
-    metadata['inputs'] = {'as_of':context['as_of']}
-    if report['text'].get('layout') == 'hotspot-cards':
-        metadata['inputs']['hotspots'] = context['hotspots']
-    for key in ('new_stocks','tracking_signals'):
-        metadata['inputs'][key] = [{k:row[k] for k in ('symbol','name','hotspot_roles','holding_conclusion','conclusion','discovery_label') if k in row} for row in context[key]]
+    if report['text'].get('layout') == 'weekly-review':
+        metadata['inputs'] = context
+    else:
+        metadata['inputs'] = {'as_of':context['as_of']}
+        if report['text'].get('layout') == 'hotspot-cards':
+            metadata['inputs']['hotspots'] = context['hotspots']
+        for key in ('new_stocks','tracking_signals'):
+            metadata['inputs'][key] = [{k:row[k] for k in ('symbol','name','hotspot_roles','holding_conclusion','conclusion','discovery_label','tracking_performance') if k in row} for row in context[key]]
     result = BytesIO()
     with ZipFile(BytesIO(data)) as source, ZipFile(result,'w') as dest:
         metadata['document_sha256'] = hashlib.sha256(source.read('word/document.xml')).hexdigest()
@@ -177,7 +186,11 @@ def read_article_docx(path):
         validate_report(report)
         if report.get('report_kind') != 'article':
             raise ValueError('不是自媒体文档')
-        validate_article_text(report.get('text'),report['inputs'])
+        if report.get('mode') == 'weekly_article':
+            from src.research.weekly_article import validate_weekly_text
+            validate_weekly_text(report.get('text'), report['inputs'])
+        else:
+            validate_article_text(report.get('text'),report['inputs'])
         return report
     except (BadZipFile, KeyError, ET.ParseError, TypeError, AttributeError) as exc:
         raise ValueError('Word 文档缺少有效的自媒体内容') from exc

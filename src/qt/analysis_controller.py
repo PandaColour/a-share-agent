@@ -37,9 +37,9 @@ class AnalysisController(QObject):
     def is_running(self):
         return not self._completed
 
-    def build_command(self, mode, *, settings=None, symbols='', data_identity='real', resume_selection_run=None, holding_symbol=None):
-        if mode not in {'select', 'hold', 'both', 'review', 'article'}:
-            raise ValueError('分析模式必须为 select、hold、both、review 或 article')
+    def build_command(self, mode, *, settings=None, symbols='', data_identity='real', resume_selection_run=None, holding_symbol=None, cleanup_after_article=False):
+        if mode not in {'select', 'hold', 'both', 'review', 'article', 'weekly_article'}:
+            raise ValueError('分析模式必须为 select、hold、both、review、article 或 weekly_article')
         if resume_selection_run and mode not in {'select', 'both'}:
             raise ValueError('续跑选股只允许 select 或 both 模式')
         if data_identity != 'real':
@@ -61,6 +61,9 @@ class AnalysisController(QObject):
             if mode != 'hold':
                 raise ValueError('单股立刻分析仅允许 hold 模式')
             cmd.extend(['--holding-symbol', validate_stock_symbol(holding_symbol)])
+        if cleanup_after_article:
+            if mode != 'article': raise ValueError('过程清理仅允许在公众号成功后执行')
+            cmd.append('--cleanup-after-article')
         return cmd
 
     def _signature(self):
@@ -87,10 +90,10 @@ class AnalysisController(QObject):
                 symbols = [self._holding_symbol]
             self._result_path = (daily_report_path(self.output_dir, symbol=self._holding_symbol)
                                  if self._holding_symbol else self.output_dir / 'full_analysis.json')
-            if mode == 'article':
+            if mode in {'article', 'weekly_article'}:
                 from src.research.wechat_article import article_path
                 self._result_path = article_path(self.output_dir)
-            busy = reserve(self.output_dir, ['*'] if mode in {'both', 'article'} else symbols, self)
+            busy = reserve(self.output_dir, ['*'] if mode in {'both', 'article', 'weekly_article'} else symbols, self)
             if busy:
                 self.output.emit('正在分析，未重复启动：' + '、'.join(busy) + '\n')
                 return False
@@ -183,7 +186,7 @@ class AnalysisController(QObject):
                 if self._signature() == self._before:
                     raise ValueError('未生成本次报告，拒绝将历史结果作为本次成功')
                 path = self._result_path
-                if getattr(self, '_mode', None) == 'article':
+                if getattr(self, '_mode', None) in {'article', 'weekly_article'}:
                     from src.research.wechat_docx import read_article_docx
                     report = read_article_docx(path)
                 else:
@@ -194,11 +197,9 @@ class AnalysisController(QObject):
                     raise ValueError('单股报告与请求股票不匹配')
                 if report['data_identity'] != self._data_identity:
                     raise ValueError('报告数据身份与本次请求不一致')
-                if getattr(self, '_mode', None) == 'article':
+                if getattr(self, '_mode', None) in {'article', 'weekly_article'}:
                     if report.get('report_kind') != 'article':
                         raise ValueError('公众号结果类型不匹配')
-                    from src.research.wechat_article import validate_article_text
-                    validate_article_text(report.get('text'), report['inputs'])
                     self.report_ready.emit(report, str(path))
                     self._finish(0)
                     return
@@ -227,7 +228,7 @@ class AnalysisController(QObject):
         self._cancelled = True
         from src.utils.process_tree import terminate_process_tree
         terminate_process_tree(self.process.processId())
-        if self._holding_symbol or getattr(self, '_mode', None) == 'article':
+        if self._holding_symbol or getattr(self, '_mode', None) in {'article', 'weekly_article'}:
             return
         path = self.output_dir / 'holding_progress.json'
         try:

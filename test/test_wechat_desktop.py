@@ -1,6 +1,7 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from unittest.mock import patch
+from datetime import datetime
 import pytest
 from PyQt6.QtWidgets import QApplication
 from src.qt.main_window import MainWindow
@@ -19,7 +20,7 @@ def test_new_page_button_uses_article_and_role(app,tmp_path):
         w.media_btn.click()
         assert w.stacked_widget.currentWidget() is w.media_widget
         assert 'MEDIA' in w.agent_settings_widget.role_combos
-        with patch.object(w.analysis_widget,'start_analysis') as start:
+        with patch.object(w.analysis_widget,'start_analysis') as start, patch('src.research.wechat_article.today',return_value='2026-12-04'):
             w.media_widget.write_button.click()
             start.assert_called_once_with('article')
         args=parse_cli_argv(['--mode','article','--role-backends','{"MEDIA":"codex"}'])
@@ -32,7 +33,8 @@ def test_schedule_writes_only_after_success(app,tmp_path,mode,code,expect):
     w=AnalysisWidget(output_dir=tmp_path)
     try:
         w.schedule_mode.setCurrentIndex(w.schedule_mode.findData(mode))
-        with patch.object(w.controller,'start',return_value=True) as start:
+        with patch.object(w.controller,'start',return_value=True) as start, patch('src.qt.analysis_widget.datetime') as clock:
+            clock.now.return_value = datetime(2026, 11, 23, 7, 30)
             w.execute_scheduled_analysis()
             assert start.call_count==1 and start.call_args.args[0]==mode
             w._finished(code)
@@ -76,3 +78,18 @@ def test_word_only_preview_and_open(app,tmp_path):
             page.docx_button.click()
             assert opened.call_args.args[0].toLocalFile()==str(path)
     finally:page.close()
+
+
+def test_cleanup_flag_only_in_scheduled_article_chain(app,tmp_path):
+    w=AnalysisWidget(output_dir=tmp_path)
+    try:
+        with patch.object(w.controller,'start',return_value=True) as start, patch('src.qt.analysis_widget.datetime') as clock:
+            clock.now.return_value=datetime(2026,12,3,6,15)
+            w.execute_scheduled_analysis();w._finished(0)
+            assert start.call_args.kwargs['cleanup_after_article'] is True
+            w.execute_now();w._finished(0)
+            assert 'cleanup_after_article' not in start.call_args.kwargs
+        cmd=w.controller.build_command('article',cleanup_after_article=True)
+        assert '--cleanup-after-article' in cmd
+        assert parse_cli_argv(['--mode','article','--cleanup-after-article']).cleanup_after_article
+    finally:w.close()

@@ -103,10 +103,13 @@ class Runtime:
         self.calls.append(task)
         lesson = {'topic': '区间覆盖', 'observation': '历史区间过宽需结合样本核验',
                   'evidence_ids': ['invented'] if self.invalid else [context['evaluations'][0]['id']],
-                  'adjustment': '下一轮以催化兑现条件解释区间', 'verification': '后续到期样本继续核对'}
+                  'adjustment': '下一轮以催化兑现条件解释区间', 'verification': '后续到期样本继续核对', 'applicability':'本股',
+                  'level':'STOCK', 'symbols':[SYMBOL], 'hotspots':[]}
         return SimpleNamespace(status=SimpleNamespace(value='SUCCESS'), payload={
             'task_id': task.task_id, 'as_of': task.as_of, 'snapshot_id': task.snapshot_id,
-            'summary': '到期结果与原研究存在偏差，样本有限。', 'lessons': [lesson]})
+            'summary': '到期结果与原研究存在偏差，样本有限。', 'lessons': [lesson],
+            'stock_reviews':[{'symbol':s,'summary':'对照本周变化','evidence_ids':[r['id'] for r in context['evaluations'] if r['symbol']==s and r['review_role']!='BACKGROUND']} for s in context['focus_symbols']],
+            'hotspot_reviews':[]})
 
 
 def seed_history(root):
@@ -142,6 +145,29 @@ def test_run_saves_immutable_inputs_outcome_and_feedback_without_mutating_histor
     assert runtime.calls[0].agent_type == 'dsh'
 
 
+def test_review_agent_receives_original_monday_comparison_and_separate_metrics(tmp_path):
+    source = seed_history(tmp_path)
+    monday = json.loads(source.read_text())
+    monday.update(task_id='prediction-monday', as_of='2026-11-09', generated_at='2026-11-09T16:00:00+08:00')
+    monday['stocks'][0]['last_bar_date'] = '2026-11-09'
+    (source.parent/'2026-11-09.json').write_text(json.dumps(monday))
+    runtime = Runtime()
+    report = review.run_weekend_review(args(tmp_path), price_port=PricePort(), runtime=runtime)
+    assert report['ok']
+    context = json.loads((Path(runtime.calls[0].output_dir)/'inputs/context.json').read_text())
+    assert context['monday_baseline'] == report['monday_baseline']
+    row, = context['monday_baseline']['holding_rows']
+    assert row['source']['task_id'] == 'prediction-monday'
+    assert row['week']['evaluation']['status'] == 'PENDING'
+    assert row['week']['progress']['return_pct'] == pytest.approx((90/110 - 1)*100)
+    assert context['monday_metrics'] == report['monday_metrics']
+    assert report['monday_metrics']['matured_count'] == 0
+    assert report['metrics']['matured_count'] == 1
+    assert report['scope_version'] == 2
+    documents = (Path(runtime.calls[0].output_dir)/'inputs/review').glob('*.json')
+    assert any(json.loads(path.read_text()) == row for path in documents)
+
+
 def test_data_failure_preserves_good_feedback(tmp_path):
     seed_history(tmp_path)
     feedback = tmp_path/'review_feedback.json'
@@ -158,7 +184,8 @@ def test_no_history_needs_no_agent_and_keeps_previous_learning(tmp_path):
     feedback.write_text('{"previous":true}')
     runtime = Runtime()
     report = review.run_weekend_review(args(tmp_path), price_port=PricePort(), runtime=runtime)
-    assert report['ok'] is True
+    # Invalid legacy feedback is explicitly reported; it must not be silently replaced.
+    assert report['ok'] is False and report['status'] == 'PARTIAL'
     assert report['lessons'] == []
     assert report['metrics']['matured_count'] == 0
     assert not runtime.calls

@@ -76,12 +76,17 @@ def write_daily_report(report, output_dir, *, symbol=None) -> Path:
     day = path.stem
     content = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     markdown = _markdown_report(report, day, symbol)
+    from src.research.conclusion_changes import conclusion_records
+    conclusions = conclusion_records(report, output_dir) if symbol else {}
     # JSON is the discovery marker: publish only once the human-readable file exists.
     markdown_path = path.with_suffix('.md')
     previous_markdown = markdown_path.read_text(encoding='utf-8') if markdown_path.exists() else None
     atomic_write_text(markdown_path, markdown)
     try:
-        atomic_write_text(path, content)
+        with _restore_files_on_error([path, *conclusions]):
+            atomic_write_text(path, content)
+            for target, value in conclusions.items():
+                atomic_write_text(target, value)
     except BaseException:
         if previous_markdown is None:
             markdown_path.unlink(missing_ok=True)
@@ -157,10 +162,13 @@ def commit_selection_report(report, output_dir, *, outcome_path):
 
 
 def commit_prediction_reports(report, individual_reports, output_dir, *, outcome_path):
+    from src.research.conclusion_changes import conclusion_records
     root = Path(output_dir)
     daily_paths = [daily_report_path(root, symbol=single['stocks'][0]['symbol']) for single in individual_reports]
     paths = [path for daily in daily_paths for path in (daily, daily.with_suffix('.md'))]
     paths.extend(_summary_paths(root, outcome_path))
+    for single in individual_reports:
+        paths.extend(conclusion_records(single, root))
     with _restore_files_on_error(paths):
         report['daily_reports'] = [str(path) for path in daily_paths]
         for single in individual_reports:

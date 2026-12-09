@@ -53,6 +53,15 @@ def _link(p, text, url, color='#637889'):
     link.append(run); p._p.append(link)
 
 
+def _headline(title):
+    """Break long titles at a clause boundary instead of leaving a lone final word."""
+    if len(title) >= 14:
+        for separator in re.finditer(r'[，：；]', title):
+            if min(separator.start(), len(title) - separator.end()) >= 5:
+                return title[:separator.end()] + '\n' + title[separator.end():]
+    return title
+
+
 class CardWriter:
     def __init__(self, report, assets):
         self.report, self.text, self.context = report, report['text'], report['inputs']
@@ -85,16 +94,21 @@ class CardWriter:
                 cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
         return table
 
+    def overview(self):
+        _paragraph(self.doc, _headline(self.text['title']), 22, bold=True)
+        _paragraph(self.doc, self.text['deck'], 11)
+        _paragraph(self.doc, '当前热点', 16, bold=True)
+        for index, card in enumerate(self.text['hotspots'], 1):
+            _paragraph(self.doc, f"{index:02d}  {self.sources[card['id']]['name']}", 11)
+        _paragraph(self.doc, '逐个热点拆解：为什么热 → 生产端 → 消费端 → 机会与验证', 9, '#637889')
+
     def hero(self, card, first):
         bg, ink, accent = (self.design[k] for k in ('background', 'ink', 'accent'))
         table = self.table(1, 1)
         cell = table.cell(0, 0); _shade(cell, bg); _cell_margins(cell, 190)
         _write(cell.paragraphs[0], '产业观察  /  '+self.sources[card['id']]['name'], 8, accent, True)
         title = self.text['title'] if first else card['headline']
-        # Break long Chinese headlines at a clause boundary, avoiding a lone final character.
-        clauses = re.split(r'([，：；])', title, maxsplit=1)
-        if len(title) >= 14 and len(clauses) == 3 and min(len(clauses[0]), len(clauses[2])) >= 5:
-            title = clauses[0]+clauses[1]+'\n'+clauses[2]
+        title = _headline(title)
         p = cell.add_paragraph(style='Title')
         _write(p, title, 22 if self.design['style'] == 'editorial' else 19, ink, True)
         if first:
@@ -167,7 +181,8 @@ class CardWriter:
                 p = self.doc.add_paragraph(); p.paragraph_format.left_indent = Mm(4)
                 p.paragraph_format.keep_with_next = True
                 _write(p, src['name']+'  '+article_identity_label(src), 11, bold=True)
-                _paragraph(self.doc, '观察中，期待爆发 · '+src['holding_conclusion']['label'], 8, '#8B6A25').paragraph_format.keep_with_next = True
+                identity = '待验证候选 · 由用户决定是否持续跟踪' if src.get('selection_status') == 'PENDING' else '观察中，期待爆发'
+                _paragraph(self.doc, identity+' · '+src['holding_conclusion']['label'], 8, '#8B6A25').paragraph_format.keep_with_next = True
                 _paragraph(self.doc, row['reason'], 10)
                 self.introduced.add(row['symbol'])
             # Existing selections stay attached to their real endpoint, without repeating their analysis.
@@ -184,14 +199,17 @@ class CardWriter:
                 elif link['symbol'] in self.tracked_symbols:
                     suffix = '状态见跟踪表'
                 else:
-                    identity, suffix = '研究候选', '尚未加入持续跟踪'
+                    identity, suffix = ('待验证候选' if link.get('selection_status') == 'PENDING' else '研究候选'), '尚未加入持续跟踪'
                 links.append(link['name']+' · '+identity+' · '+suffix)
             for label in links:
                 _paragraph(self.doc, '↳ '+label, 8, '#637889')
+        if not self.sources[card['id']].get('stock_links'):
+            _paragraph(self.doc, '目前没有发现机会', 10, '#637889', True)
         self.doc.paragraphs[-1].paragraph_format.keep_with_next = True
         _paragraph(self.doc, '下一步  '+card['next_step'], 9, bold=True)
 
     def tracking(self):
+        from src.research.wechat_tracking import tracking_labels
         if not self.text['tracking_signals']:
             _paragraph(self.doc, '暂无其他跟踪股票', 9, '#697582')
             _paragraph(self.doc, '研究观察，不代表收益承诺', 8, '#697582')
@@ -210,15 +228,23 @@ class CardWriter:
                 _cell_margins(cell, 120); _shade(cell, '#F2F5F7' if index % 2 == 0 else '#FFFFFF')
             _write(cells[0].paragraphs[0], src['name'], 10, bold=True)
             _paragraph(cells[0], article_identity_label(src), 8, '#697582')
+            start, change, color = tracking_labels(src)
+            _paragraph(cells[0], start, 7.5, '#697582')
             _write(cells[1].paragraphs[0], src['conclusion']['label'], 10)
+            _paragraph(cells[1], change, 8, color)
             _write(cells[2].paragraphs[0], row['reason'], 10)
+        dates = sorted({s.get('tracking_performance', {}).get('quote_date') for s in self.context['tracking_signals']}
+                       - {None, ''})
+        if dates:
+            _paragraph(self.doc, '价格截至 '+ ' / '.join(dates)+' 收盘。涨跌按跟踪起点前最近完整收盘价、同份复权行情计算，非成交收益。', 7, '#697582')
         _paragraph(self.doc, '研究观察，不代表收益承诺', 8, '#697582')
 
     def build(self):
+        if self.text['hotspots']:
+            self.overview()
         for index, card in enumerate(self.text['hotspots']):
-            if index:
-                self.doc.add_page_break()
-            self.hero(card, index == 0)
+            self.doc.add_page_break()
+            self.hero(card, False)
             has_picture = False
             if self.design['style'] == 'gallery':
                 has_picture = self.picture(card)
@@ -227,8 +253,6 @@ class CardWriter:
                 _paragraph(self.doc, card['evidence_note'], 8, '#697582')
             if self.design['style'] != 'gallery':
                 has_picture = self.picture(card)
-            if not has_picture and index == 0 and card['tension'] != self.text['deck']:
-                _paragraph(self.doc, card['tension'], 10, bold=True)
             self.business(card); self.chain(card)
         if not self.text['hotspots']:
             _paragraph(self.doc, self.text['title'], 20, bold=True)

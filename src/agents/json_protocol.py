@@ -24,14 +24,18 @@ def _finite_float(value):
     return result
 
 
+def strict_json_decoder():
+    return json.JSONDecoder(parse_constant=_reject_constant, parse_float=_finite_float,
+                            object_pairs_hook=_unique_pairs)
+
+
 def extract_json_object(text):
     if not text or not text.strip():
         return None
     # Regex isolates code fences/object starts; raw_decode handles nested objects,
     # escaped quotes and braces in strings (a greedy brace regex cannot do that).
     fenced = re.findall(r'```(?:json)?\s*\n?([\s\S]*?)```', text, re.IGNORECASE)
-    decoder = json.JSONDecoder(parse_constant=_reject_constant, parse_float=_finite_float,
-                               object_pairs_hook=_unique_pairs)
+    decoder = strict_json_decoder()
     objects = []
     for candidate in fenced or [text]:
         consumed = 0

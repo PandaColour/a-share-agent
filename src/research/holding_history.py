@@ -281,7 +281,10 @@ def validate_entry_review(value, allowed, stock=None):
             raise ValueError(f'入池逻辑核验 {key} 必须为文本列表，next_checks 不可为空')
     refs = value.get('evidence_ids')
     if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in allowed for ref in refs):
-        raise ValueError('入池逻辑核验证据引用无效')
+        invalid = ([str(ref)[:100] for ref in refs if not isinstance(ref, str) or ref not in allowed][:5]
+                   if isinstance(refs, list) else ['非列表'])
+        raise ValueError('入池逻辑核验证据引用无效：' + ', '.join(invalid)
+                         + '；须同时属于本股白名单及本股顶层 evidence_ids')
     if value['status'] in {'ALIGNED', 'DIVERGED'} and not refs:
         raise ValueError('入池逻辑符合或偏离判断缺少可追溯证据')
     if stock is not None:

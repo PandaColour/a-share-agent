@@ -12,7 +12,7 @@ from src.utils.app_config import get_output_dir
 from typing import Sequence
 
 LEGACY_MODES = frozenset({"select", "hold", "both", "backtest", "research"})
-V2_MODES = frozenset({"select", "hold", "both", "industry", "tracking", "evaluate", "review", "article"})
+V2_MODES = frozenset({"select", "hold", "both", "industry", "tracking", "evaluate", "review", "article", "weekly_article"})
 ALL_MODES = tuple(sorted(V2_MODES))
 
 
@@ -38,7 +38,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="both",
         choices=sorted(V2_MODES),
         help=(
-            "select=大盘新闻选股；hold=股票池逐股预测；both=依次执行选股和预测；review=周末复盘；article=写公众号草稿；evaluate=真实预测结算"
+            "select=大盘新闻选股；hold=股票池逐股预测；both=依次执行选股和预测；review=周末复盘；article=写公众号草稿；weekly_article=写复盘公众号；evaluate=真实预测结算"
         ),
     )
     parser.add_argument(
@@ -158,6 +158,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="保留的历史参数；历史重放入口已停用",
     )
+    parser.add_argument('--cleanup-after-article', action='store_true', help='公众号成功生成后清理昨日及以前可重建的过程文件')
     parser.add_argument('--holding-symbol', default=None, help='仅重新分析股票池中这一只符合持股分析条件的股票；仅 hold 模式')
     parser.add_argument("--resume-selection-run", default=None, metavar="PATH",
                         help="复用已有真实选股run的冻结快照与阶段结果，仅select/both；不重新采集新闻")

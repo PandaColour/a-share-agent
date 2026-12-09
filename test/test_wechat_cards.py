@@ -50,7 +50,7 @@ def test_contract_prevents_omissions_misattribution_and_unreadable_design(change
     if change=='bad_number':t['hotspots'][0]['metrics'][0]['value']='999亿元'
     if change=='bad_label':t['hotspots'][0]['metrics'][0]['label']='净利润'
     if change=='low_contrast':t['design']['ink']=t['design']['background']
-    if change=='long_model':t['hotspots'][0]['business_model']['payer']='字'*23
+    if change=='long_model':t['hotspots'][0]['business_model']['payer']='字'*51
     if change=='comparison_value':t['hotspots'][0]['metrics'][0]['value']='由90上调至100亿元'
     if change=='duplicate_stock_name':t['hotspots'][0]['production']='英维克提供液冷'
     if change=='missing_role':report['inputs']['new_stocks'][0]['hotspot_roles']=[]
@@ -120,3 +120,23 @@ def test_existing_selection_only_refers_to_tracking_table_when_listed(tmp_path, 
     visible = article_preview(path)
     assert ('状态见跟踪表' in visible) is tracked
     assert ('尚未加入持续跟踪' in visible) is not tracked
+
+
+def test_empty_hotspot_has_analysis_and_no_opportunity_label(tmp_path):
+    report = article()
+    report['inputs']['hotspots'][1]['stock_links'] = []
+    path = tmp_path/'topics.docx'
+    path.write_bytes(build_article_docx(report))
+    visible = article_preview(path)
+    assert '当前热点' in visible and '目前没有发现机会' in visible
+    assert visible.index('当前热点') < visible.index('商业模式')
+    assert visible.count('商业模式') == 2
+
+
+def test_pending_candidate_keeps_unverified_identity(tmp_path):
+    report = article()
+    report['inputs']['new_stocks'][0]['selection_status'] = 'PENDING'
+    path = tmp_path/'pending.docx'
+    path.write_bytes(build_article_docx(report))
+    assert '待验证候选' in article_preview(path)
+    assert '由用户决定是否持续跟踪' in article_preview(path)

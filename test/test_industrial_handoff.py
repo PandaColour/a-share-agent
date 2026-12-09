@@ -251,11 +251,13 @@ def test_selection_workflow_keeps_all_four_stage_outputs(tmp_path):
     from src.research.workflow import run_research_workflow
     candidate = {'symbol': SYMBOL, 'name': '公司', 'selection_reason': '业务证据',
                  'evidence_ids': ['filing:1'], 'thesis': thesis()}
+    pending = dict(candidate, symbol='000002.SZ', thesis=dict(thesis('PENDING'), symbol='000002.SZ'))
+    rejected = dict(candidate, symbol='000003.SZ', thesis=dict(thesis('REJECTED'), symbol='000003.SZ'))
     result = {'report_version': 3, 'selected_stocks': [candidate], 'hotspots': [],
               'supply_chains': candidate['thesis']['supply_chains'],
-              'pending_candidates': [{'symbol': SYMBOL, 'thesis': thesis('PENDING')}],
-              'rejected_candidates': [{'symbol': SYMBOL, 'thesis': thesis('REJECTED')}],
-              'research_theses': [thesis(), thesis('PENDING'), thesis('REJECTED')],
+              'pending_candidates': [pending],
+              'rejected_candidates': [rejected],
+              'research_theses': [candidate['thesis'], pending['thesis'], rejected['thesis']],
               'market_summary': '真实供需研究', 'reviews': []}
     snapshot = {'data_identity': 'real', 'snapshot_id': 's', 'as_of': '2026-11-20',
                 'market': {}, 'news': [], 'sources': []}
@@ -270,6 +272,20 @@ def test_selection_workflow_keeps_all_four_stage_outputs(tmp_path):
     assert report['pending_candidates'][0]['thesis']['thesis_ref']
     assert report['rejected_candidates'][0]['thesis']['thesis_ref']
     assert report['supply_chains'] == result['supply_chains']
+
+    pool = json.loads((tmp_path/'hold_stock.json').read_text())['hold_stocks']
+    assert {r['symbol'] for r in pool} == {SYMBOL, '000002.SZ'}
+    added = next(r for r in pool if r['symbol'] == '000002.SZ')
+    assert added['buy_flag'] == '' and added['selection_status'] == 'PENDING'
+    assert added['thesis']['status'] == added['thesis']['review']['verdict'] == 'PENDING'
+    assert added['selection_reason'] == '业务证据'
+    from src.utils.hold_stock_io import holding_analysis_eligible
+    from datetime import datetime, timedelta
+    admitted_day = datetime.fromisoformat(added['first_selected_at']).date()
+    next_day = admitted_day + timedelta(days=1)
+    assert holding_analysis_eligible(added, admitted_day)
+    assert not holding_analysis_eligible(added, next_day)
+    assert holding_analysis_eligible(dict(added, buy_flag='watch'), next_day)
 
 
 @pytest.mark.parametrize('api', ['daily', 'index_daily', 'adj_factor', 'daily_basic', 'base_stock'])

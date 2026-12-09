@@ -1,0 +1,10 @@
+# Use the installed official runner and its matching startup provider.
+# Project-local invocation overlay; do not change the user's other DSH profiles.
+- id: headless-startup
+  disabled: false
+- id: headless-runner
+  disabled: false
+- id: cmd-startup
+  disabled: true
+- id: cmd-runner
+  disabled: true

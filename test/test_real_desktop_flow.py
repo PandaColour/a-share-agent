@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt6.QtWidgets import QApplication
 from src.qt.analysis_controller import AnalysisController, PROJECT_ROOT
 from src.qt.analysis_widget import AnalysisWidget
+from test_tracking_async import wait_for_refresh
 from src.qt.research_results_widget import ResearchResultsWidget
 from src.research.desktop_report import validate_report
 
@@ -72,13 +74,50 @@ class RealDesktopFlowTests(unittest.TestCase):
             self.assertFalse(widget.schedule_mode.isEnabled())
             widget.scheduled_time = QTime(0, 0, 0)
             widget.last_execution_date = None
-            with patch.object(widget.controller, 'start', return_value=True) as start:
+            with patch.object(widget.controller, 'start', return_value=True) as start, patch('src.qt.analysis_widget.datetime') as clock:
+                clock.now.return_value = datetime(2026, 11, 23, 7, 30)
                 widget.check_scheduled_time()
                 self.assertEqual(start.call_args.args[0], 'both')
                 widget.check_scheduled_time()
                 self.assertEqual(start.call_count, 1)
             widget.schedule_btn.click()
             self.assertFalse(widget.timer.isActive())
+
+    def test_timer_routes_weekdays_saturday_and_sunday_once_per_day(self):
+        from PyQt6.QtCore import QTime
+        with tempfile.TemporaryDirectory() as output:
+            widget = AnalysisWidget(output_dir=output)
+            self.addCleanup(widget.close)
+            widget.scheduled_time = QTime(0, 0, 0)
+            monday = datetime(2026, 11, 23, 7, 30)
+            with patch('src.qt.analysis_widget.datetime') as clock, patch.object(widget, 'start_analysis') as start:
+                for day in range(7):
+                    with self.subTest(day=day):
+                        clock.now.return_value = monday + timedelta(days=day)
+                        start.reset_mock()
+                        widget.check_scheduled_time()
+                        widget.check_scheduled_time()
+                        if day == 6:
+                            start.assert_not_called()
+                        else:
+                            start.assert_called_once_with('review' if day == 5 else 'both', write_article_after=True)
+                        self.assertEqual(widget.last_execution_date, clock.now.return_value.date())
+                clock.now.return_value = monday + timedelta(days=7)
+                widget.check_scheduled_time()
+                start.assert_called_once_with('both', write_article_after=True)
+
+    def test_weekend_manual_execution_keeps_selected_task(self):
+        with tempfile.TemporaryDirectory() as output:
+            widget = AnalysisWidget(output_dir=output)
+            self.addCleanup(widget.close)
+            with patch('src.qt.analysis_widget.datetime') as clock, patch.object(widget, 'start_analysis') as start:
+                for day in (28, 29):
+                    clock.now.return_value = datetime(2026, 11, day, 7, 30)
+                    for mode in ('select', 'hold', 'both'):
+                        start.reset_mock()
+                        widget.schedule_mode.setCurrentIndex(widget.schedule_mode.findData(mode))
+                        widget.execute_now_btn.click()
+                        start.assert_called_once_with(mode, write_article_after=True)
 
     def test_entry_rejects_mock_and_symbol_override(self):
         from win_main import parse_args
@@ -166,6 +205,7 @@ class RealDesktopFlowTests(unittest.TestCase):
                 self.addCleanup(window.close)
                 holdings = window.holdings_widget
                 holdings.reload_pool()
+                wait_for_refresh(holdings)
                 self.assertEqual(holdings.holdings_table.rowCount(), 1)
                 self.assertEqual(holdings.holdings_table.item(0, 0).text(), held['symbol'])
                 holdings.handle_trade_action(dict(held, current_price=12))
@@ -182,6 +222,7 @@ class RealDesktopFlowTests(unittest.TestCase):
                 comparison.load_comparison_data()
                 self.assertEqual(comparison.comparison_table.rowCount(), 0)
                 holdings.reload_pool()
+                wait_for_refresh(holdings)
                 self.assertEqual(holdings.holdings_table.rowCount(), 1)
                 self.assertEqual(holdings.holdings_table.item(0, 0).text(), candidate['symbol'])
                 self.assertEqual(default.read_bytes(), untouched)

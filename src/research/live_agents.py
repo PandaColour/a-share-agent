@@ -180,6 +180,9 @@ class LiveResearchAgents:
             if role == 'EVENT' and any('longitudinal' in stock for stock in context.get('stocks', {}).values()):
                 from src.research.holding_history import ENTRY_REVIEW_SHAPE
                 shape['entry_review'] = ENTRY_REVIEW_SHAPE
+        if any(stock.get('major_events') for stock in context.get('stocks', {}).values()):
+            from src.research.event_context import EVENT_ASSESSMENT_SHAPE
+            shape['event_assessments'] = EVENT_ASSESSMENT_SHAPE
         from src.research.holding_prompt import indexed_context
         prompt_context = indexed_context(context, task_dir)
         instruction = render_prompt('research', role_instruction=render_prompt('role_' + role.lower()) + '\n' + correction,
@@ -205,12 +208,17 @@ class LiveResearchAgents:
                         if ref == f'company:{symbol}' or ref.startswith(f'event:{symbol}:')}
             allowed[symbol] = ((set(evidence_ids[symbol]) - original_ids - reserved)
                                | {record['id'] for record in [*eligible, *current_records]})
+            from src.research.event_context import current_event_evidence
+            allowed[symbol].update(r['id'] for r in current_event_evidence(stock, context['as_of']))
             business_allowed[symbol] = {record['id'] for record in eligible if is_business_evidence(record, symbol)}
             business_allowed[symbol].update(record['id'] for record in current_records
                                             if is_business_evidence(record, symbol))
         rows = validate_role_rows(result.payload.get('stocks'), role, symbols, allowed, business_allowed)
         for row in rows.values():
             stock_context = context.get('stocks', {}).get(row['symbol'], {})
+            if stock_context.get('major_events'):
+                from src.research.major_events import validate_event_assessments
+                validate_event_assessments(row, stock_context['major_events'], allowed[row['symbol']])
             if role in {'EVENT', 'RISK'} and not stock_context.get('thesis'):
                 if row['thesis_assessment']['status'] != 'UNAVAILABLE':
                     raise ValueError('旧股票池缺少原假设，thesis_assessment 必须为 UNAVAILABLE')

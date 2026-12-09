@@ -1,12 +1,11 @@
 """Real broad-market and current-news evidence, with auditable raw responses.
 
-Tushare's basic, calendar, daily and index_daily APIs fit the 2000-point tier.
-News comes from the public Sina/THS/CLS feeds also used by AkShare; no news
-subscription or synthetic replacement is assumed. A snapshot is published only
-when market, universe and recent news have all passed validation.
+Tushare provides the A-share calendar, market and universe. A snapshot also
+requires recent factual evidence from public news or official policy documents.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 import hashlib
 import html
@@ -19,6 +18,10 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from src.research.attention_history import load_attention_history
+from src.research.attention_policy_history import update_policy_history
+from src.research.attention_sources.public_context import collect_public_context
+from src.research.attention_sources.us_market import collect_us_market, derive_company_symbols
 from src.research.social_attention import SocialAttentionProvider
 from src.research.tushare_data import API_URL, TushareResearchClient, TushareTransportError
 
@@ -68,12 +71,45 @@ class _MarketNotPublished(ValueError):
     pass
 
 
+def _attention_calendar_comparable(cutoff, calendar):
+    """Require each part of the two adjacent windows to share its SSE regime."""
+    regimes = {}
+    for row in calendar:
+        if row.get('exchange', 'SSE') != 'SSE':
+            continue
+        status = str(row.get('is_open'))
+        day = row.get('cal_date')
+        if status not in {'0', '1'} or (day in regimes and regimes[day] != status):
+            regimes[day] = None
+        else:
+            regimes[day] = status
+    last = cutoff.date() - timedelta(days=int(cutoff.time() == time.min))
+    count = 2 if cutoff.time() == time.min else 3
+    statuses = [regimes.get((last - timedelta(days=i)).strftime('%Y%m%d')) for i in range(count)]
+    return None not in statuses and len(set(statuses)) == 1
+
+
+def _policy_context_role(record, cutoff):
+    start = cutoff - timedelta(hours=48)
+    try:
+        published = _datetime(record['published_at'])
+        observed = _datetime(record['available_at'])
+    except (KeyError, TypeError, ValueError):
+        return 'background'
+    if record.get('data_identity') != 'real' or observed > cutoff:
+        return 'background'
+    if record.get('time_precision') == 'date':
+        return 'recent' if start.date() < published.date() <= cutoff.date() else 'background'
+    return 'recent' if start < published <= cutoff else 'background'
+
+
 class MarketNewsProvider:
-    def __init__(self, output_dir, *, client=None, http_get=None, clock=None):
+    def __init__(self, output_dir, *, client=None, http_get=None, clock=None, history_root=None):
         self.output_dir = Path(output_dir)
         self.client = client if client is not None else TushareResearchClient()
         self.http_get = http_get or requests.get
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
+        self.history_root = history_root
 
     def collect(self, as_of):
         started = _datetime(self.clock())
@@ -95,39 +131,86 @@ class MarketNewsProvider:
         run_dir.mkdir(parents=True, exist_ok=False)
         sources = []
         try:
-            day = self._trade_day(cutoff, run_dir, sources)
+            calendar = self._calendar(cutoff, run_dir, sources)
+            day = self._trade_day(cutoff, calendar)
             universe = self._universe(cutoff, run_dir, sources)
             try:
                 market = self._market(day, universe, run_dir, sources)
             except _MarketNotPublished:
                 if day != cutoff.strftime('%Y%m%d') or cutoff.time() >= time(17):
                     raise
-                previous = self._trade_day(cutoff, run_dir, sources, previous=True)
+                previous = self._trade_day(cutoff, calendar, previous=True)
                 sources.append({'source': 'market_publication', 'url': API_URL,
                                 'fetched_at': _datetime(self.clock()).isoformat(), 'status': 'unavailable',
                                 'error_type': 'DailyNotPublished', 'trade_date': day,
                                 'fallback_trade_date': previous})
                 market = self._market(previous, universe, run_dir, sources)
-            news = self._news(None if live_date else cutoff, run_dir, sources)
-            attention = SocialAttentionProvider(http_get=self.http_get, clock=self.clock).collect(
-                run_dir, as_of=None if live_date else cutoff)
-            sources.extend(attention['attention_sources'])
+            collection_cutoff = None if live_date else cutoff
+            news, attention, public = self._public_evidence(run_dir, sources, collection_cutoff)
+            history = load_attention_history(self.history_root, cutoff)
+            historical_evidence = list({record['id']: record for entry in history
+                                        for record in entry['evidence_catalog']}.values())
+            topics = [topic for entry in history for topic in entry.get('attention_topics', [])]
+            company_symbols = derive_company_symbols([*news, *public['commentary'], *public['policies']],
+                                                     previous_topics=topics)
+            us = collect_us_market(run_dir / 'us_market', http_get=self.http_get, clock=self.clock,
+                                   cutoff=collection_cutoff, tushare_client=self.client,
+                                   company_symbols=company_symbols)
             completed = _datetime(self.clock())
             if live_date:
                 cutoff = completed
-            snapshot = {'data_identity': 'real', 'snapshot_id': snapshot_id,
+            context_sources = [row for row in sources if 'coverage_status' in row] + us['context_sources']
+            for row in context_sources:
+                row.setdefault('fetched_at', completed.isoformat())
+            sources.extend(us['context_sources'])
+            policies = {record['id']: dict(record, context_role=_policy_context_role(record, cutoff))
+                        for record in public['policies']}
+            if self.history_root is not None:
+                baseline = update_policy_history(Path(self.history_root) / 'attention-policy',
+                                                 public['policies'], cutoff=cutoff)
+                for record in baseline:
+                    policies[record['id']] = dict(record, context_role='background')
+            policies = list(policies.values())
+            if not news and not any(row['context_role'] == 'recent' for row in policies):
+                raise ValueError('mandatory news missing: no valid news or official policy within 48 hours of as_of')
+            evidence = [*market['indices'], market['breadth'], *news, *attention['social_attention'],
+                        *public['commentary'], *policies, *us['overseas_market'], *historical_evidence]
+            snapshot = {'data_identity': 'real', 'snapshot_id': snapshot_id, 'attention_version': 5,
                         'collection_mode': 'live' if live_date else 'fixed',
                         'as_of': cutoff.isoformat(), 'collected_at': completed.isoformat(),
                         'market': market, 'news': news, 'universe': universe,
-                        **attention,
-                        'evidence_ids': [r['id'] for r in market['indices']] +
-                                        [market['breadth']['id']] + [r['id'] for r in news] +
-                                        [r['id'] for r in attention['social_attention']],
+                        **attention, 'commentary': public['commentary'], 'policies': policies,
+                        'concept_directory': public.get('concept_directory', []),
+                        'overseas_market': us['overseas_market'], 'us_market_context': us['us_market_context'],
+                        'attention_history': history, 'context_sources': context_sources,
+                        'historical_evidence': historical_evidence,
+                        'attention_calendar_comparable': _attention_calendar_comparable(cutoff, calendar),
+                        'evidence_ids': list(dict.fromkeys(row['id'] for row in evidence)),
                         'sources': sources}
             self._write(run_dir / 'snapshot.json', snapshot)
             return snapshot
         finally:
             self._write(run_dir / 'sources.json', sources)
+
+    def _public_evidence(self, run_dir, sources, cutoff):
+        news_dir = run_dir / 'news'
+        news_dir.mkdir()
+        news_sources = []
+        # News and social each issue one request at a time. Reserve the other
+        # two connections for the public-context workers.
+        social = SocialAttentionProvider(http_get=self.http_get, clock=self.clock)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            news_job = pool.submit(self._news, cutoff, news_dir, news_sources, required=False)
+            social_job = pool.submit(social.collect, run_dir / 'social_attention', as_of=cutoff)
+            context_job = pool.submit(collect_public_context, run_dir, http_get=self.http_get,
+                                      clock=self.clock, cutoff=cutoff, max_workers=2)
+            news, attention, public = news_job.result(), social_job.result(), context_job.result()
+        for row in attention['attention_sources']:
+            row.update(kind='social', coverage_status='PARTIAL' if row['status'] == 'ok' else 'UNAVAILABLE')
+        sources.extend(news_sources)
+        sources.extend(attention['attention_sources'])
+        sources.extend(public['context_sources'])
+        return news, attention, public
 
     @staticmethod
     def _write(path, value):
@@ -188,19 +271,25 @@ class MarketNewsProvider:
                 return rows
         raise ValueError(f'Tushare {api} pagination exceeded bound')
 
-    def _trade_day(self, cutoff, run_dir, sources, *, previous=False):
+    def _calendar(self, cutoff, run_dir, sources):
+        start = cutoff.date() - timedelta(days=35)
+        rows = self._query('trade_cal', {'exchange': 'SSE', 'start_date': start.strftime('%Y%m%d'),
+                                       'end_date': cutoff.strftime('%Y%m%d')},
+                           'exchange,cal_date,is_open', run_dir, sources)
+        if not rows or max(r.get('cal_date', '') for r in rows) != cutoff.strftime('%Y%m%d'):
+            raise ValueError('missing or stale trading calendar')
+        return rows
+
+    @staticmethod
+    def _trade_day(cutoff, rows, *, previous=False):
         # Prefer today's completed session after close; a missing publication can
         # use yesterday only during the documented 15:00-17:00 update window.
         last_day = (cutoff.date() if cutoff.time() >= time(15) and not previous
                     else cutoff.date() - timedelta(days=1))
         start = cutoff.date() - timedelta(days=35)
-        rows = self._query('trade_cal', {'exchange': 'SSE', 'start_date': start.strftime('%Y%m%d'),
-                                       'end_date': cutoff.strftime('%Y%m%d')},
-                           'exchange,cal_date,is_open', run_dir, sources)
         dates = [r['cal_date'] for r in rows if str(r.get('is_open')) == '1'
                  and start.strftime('%Y%m%d') <= r.get('cal_date', '') <= last_day.strftime('%Y%m%d')]
-        # A calendar ending before today cannot prove latest-session freshness.
-        if not rows or max(r.get('cal_date', '') for r in rows) != cutoff.strftime('%Y%m%d') or not dates:
+        if not dates:
             raise ValueError('missing or stale trading calendar')
         return max(dates)
 
@@ -271,56 +360,12 @@ class MarketNewsProvider:
         return {'trade_date': iso_day, 'indices': indices, 'breadth': breadth,
                 'price_basis': 'latest published completed session; publication window 15:00-17:00 Asia/Shanghai'}
 
-    def _news(self, cutoff, run_dir, sources):
-        articles = []
-        feeds = [('sina_7x24', SINA_URL,
-                  {'page': 1, 'page_size': 100, 'zhibo_id': 152, 'tag_id': 0,
-                   'dire': 'f', 'dpc': 1, 'pagesize': 100, 'type': 1}),
-                 ('ths_realtime', THS_URL, {'page': 1, 'tag': '', 'track': 'website'}),
-                 ('cls_telegraph', CLS_URL, {})]
-        for source, url, params in feeds:
-            record = None
-            try:
-                response = self.http_get(url, params=params, timeout=(5, 15),
-                                         headers={'User-Agent': 'Mozilla/5.0', 'Referer': url})
-                response.raise_for_status()
-                payload = response.json()
-                record = self._save_raw(run_dir, sources, source, url, payload)
-                # Live date runs freeze as_of after collection. Validate every
-                # article against its own fetch time before that final freeze.
-                news_cutoff = cutoff if cutoff is not None else _datetime(record['fetched_at'])
-                if source == 'sina_7x24':
-                    records = payload['result']['data']['feed']['list']
-                else:
-                    records = payload['data']['roll_data' if source == 'cls_telegraph' else 'list']
-                accepted, stale, future, invalid = [], 0, 0, 0
-                for row in records:
-                    try:
-                        article = self._article(row, source)
-                        published = _datetime(article['published_at'])
-                        if published > news_cutoff:
-                            future += 1
-                        elif news_cutoff - published > timedelta(hours=48):
-                            stale += 1
-                        else:
-                            accepted.append(article)
-                    except (ValueError, KeyError, TypeError, OverflowError, OSError):
-                        invalid += 1
-                record.update(accepted=len(accepted), rejected_stale=stale, rejected_future=future,
-                              rejected_invalid=invalid)
-                if not accepted:
-                    record.update(status='unavailable', error_type='NoFreshNews')
-                articles.extend(accepted)
-            except Exception as exc:
-                if record is None:
-                    sources.append({'source': source, 'url': url, 'fetched_at': _datetime(self.clock()).isoformat(),
-                                    'status': 'unavailable', 'error_type': type(exc).__name__})
-                else:
-                    record.update(status='unavailable', error_type=type(exc).__name__)
-        unique = {row['id']: row for row in articles}
-        if not unique:
+    def _news(self, cutoff, run_dir, sources, *, required=True):
+        from src.research.news_window import collect_news_window
+        articles = collect_news_window(self, cutoff, run_dir, sources)
+        if required and not articles:
             raise ValueError('mandatory news missing: no valid news published within 48 hours of as_of')
-        return sorted(unique.values(), key=lambda row: row['published_at'], reverse=True)
+        return articles
 
     @staticmethod
     def _article(row, source):

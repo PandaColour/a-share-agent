@@ -14,13 +14,16 @@ def save(root, name, data):
     p.write_text(json.dumps(data, ensure_ascii=False))
 
 
-def _written_payload(text):
+def _written_payload(text, *, include_empty=False):
     text = dict(text, layout='hotspot-cards', deck='订单增长，利润兑现待观察',
                 design=dict(background='#102A32',ink='#F7F1E7',accent='#F0C578',style='editorial'),
                 hotspots=[dict(id='hotspot-1',headline='算力订单增长',tension='订单增长，利润兑现待观察',
                     evidence_note='依据当日研究资料',metrics=[],image_query='',
                     business_model=dict(payer='云厂商',product='服务器',revenue='设备销售',bottleneck='交付回款'),
                     production='温控设备配套',consumption='云厂商采购',next_step='关注配套订单')])
+    if include_empty:
+        from copy import deepcopy
+        text['hotspots'].append(dict(deepcopy(text['hotspots'][0]), id='hotspot-2', headline='待研究热点'))
     text.pop('logic',None)
     text['new_stocks'] = [dict(r,side='PRODUCTION',hotspot_id='hotspot-1') for r in text['new_stocks']]
     return {'text':text}
@@ -48,9 +51,9 @@ def reports(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_filters_empty_hotspots_and_deduplicates_new_first(reports):
+def test_keeps_empty_hotspots_and_deduplicates_new_first(reports):
     data=collect_article_inputs(reports, DAY)
-    assert [h['id'] for h in data['hotspots']]==['h1']
+    assert [h['id'] for h in data['hotspots']]==['h1','h0']
     assert [s['symbol'] for s in data['new_stocks']]==['002837.SZ']
     assert [s['symbol'] for s in data['tracking_signals']]==['000977.SZ']
 
@@ -59,6 +62,26 @@ def test_empty_pool_needs_no_holding_report(reports):
     fixture_reports(reports, empty=True)
     data=collect_article_inputs(reports, DAY)
     assert data['new_stocks']==data['tracking_signals']==[]
+
+
+def test_tracking_performance_uses_report_snapshot_and_freezes_its_source(reports):
+    path=reports/'hold_stock.json'
+    pool=json.loads(path.read_text())
+    pool['hold_stocks'][1]['analysis_tracking_started_at']='2026-11-23T09:00:00+08:00'
+    path.write_text(json.dumps(pool))
+    path=reports/'000977.SZ'/f'{DAY}.json'
+    report=json.loads(path.read_text())
+    workspace=reports/'research-run'
+    report.update(snapshot_id='snapshot-1',research_artifacts=str(workspace))
+    report['stocks'][0]['holding_analysis']['forecast_reference']={'date':'2026-11-24','price':11}
+    path.write_text(json.dumps(report))
+    save(workspace, 'base/snapshot.json', {'snapshot_id':'snapshot-1','data_identity':'real',
+        'bars':{'000977.SZ':{'symbol':'000977.SZ','dates':['2026-11-20','2026-11-23','2026-11-24'],
+                            'close':[10,12,11]}}})
+    context=collect_article_inputs(reports,DAY)
+    metrics=context['tracking_signals'][0]['tracking_performance']
+    assert metrics['start_date']=='2026-11-23' and metrics['return_pct']==pytest.approx(10)
+    assert any(s['path']==str(workspace/'base/snapshot.json') and s['sha256'] for s in context['sources'])
 
 
 def test_missing_or_stale_holding_is_rejected(reports):
@@ -134,7 +157,7 @@ def test_writer_uses_media_backend_and_preserves_analysis_summary(reports,monkey
         def execute(self,task,**kw):
             tasks.append(task)
             return SimpleNamespace(status='SUCCESS',payload=_written_payload({'title':'今日研究','hotspots':'算力新闻'*20,'logic':'生产与消费传导'*16,
-                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求，仍待验证。'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善。'}]}))
+                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求，仍待验证。'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善。'}]}, include_empty=True))
     args=SimpleNamespace(output_dir=str(reports),as_of=DAY,backend='dsh',role_backends={'MEDIA':'claude'})
     r=run_article(args,runtime=Writer())
     assert tasks[0].role=='MEDIA' and tasks[0].agent_type=='claude' and tasks[0].timeout_seconds is None
@@ -153,7 +176,7 @@ def test_writing_rejects_inputs_changed_mid_run(reports,monkeypatch):
         def execute(self,task,**kw):
             with (reports/'hold_stock.json').open('a') as f:f.write('\n')
             return SimpleNamespace(status='SUCCESS',payload=_written_payload({'title':'今日研究','hotspots':'算力新闻'*20,'logic':'生产与消费传导'*16,
-                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善'}]}))
+                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善'}]}, include_empty=True))
     with pytest.raises(ValueError,match='已更新'):
         run_article(SimpleNamespace(output_dir=str(reports),backend='dsh',role_backends={}),runtime=Writer())
     assert not (reports/'自媒体'/f'{DAY}.docx').exists()
@@ -170,7 +193,7 @@ def test_failed_docx_replace_preserves_previous_document(reports,monkeypatch):
     class Writer:
         def execute(self,task,**kw):
             return SimpleNamespace(status='SUCCESS',payload=_written_payload({'title':'今日研究','hotspots':'热点','logic':'生产消费',
-                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善'}]}))
+                'new_stocks':[{'symbol':'002837.SZ','reason':'温控需求'}], 'tracking_signals':[{'symbol':'000977.SZ','reason':'量价改善'}]}, include_empty=True))
     # save_base uses os.replace too; write the frozen input before patching failure on the final target.
     from src.utils.hold_stock_io import atomic_write_text
     monkeypatch.setattr(module,'save_base',lambda *args: None)
@@ -201,3 +224,27 @@ def test_tracking_includes_waiting_state_and_position_identity(reports):
 def test_discovery_label_uses_admission_not_status_change(row, expected):
     from src.research.wechat_article import discovery_label
     assert discovery_label(row, DAY) == expected
+
+
+@pytest.mark.parametrize('publish_ok',[True,False])
+def test_cleanup_runs_only_after_successful_docx_publish(reports,monkeypatch,publish_ok):
+    monkeypatch.setattr('src.research.wechat_article.today',lambda:DAY)
+    monkeypatch.setattr('src.research.wechat_article.create_run_workspace',lambda *a,**kw:reports/'run')
+    events=[]
+    monkeypatch.setattr('src.research.wechat_images.collect_images',lambda *a:{})
+    monkeypatch.setattr('src.research.wechat_article.validate_article_text',lambda *a:{'layout':'hotspot-cards','hotspots':[]})
+    def publish(*a,**kw):
+        events.append('publish')
+        if not publish_ok:raise OSError('disk full')
+        return {'ok':True}
+    def clean(*a,**kw):
+        events.append('cleanup');return {'status':'COMPLETE','deleted_count':1,'deleted_bytes':1}
+    monkeypatch.setattr('src.research.wechat_article.publish_article',publish)
+    monkeypatch.setattr('src.research.process_retention.cleanup_process_files',clean)
+    class Writer:
+        def execute(self,*a,**kw):return SimpleNamespace(status='SUCCESS',payload={'text':'test'})
+    args=SimpleNamespace(output_dir=str(reports),as_of=DAY,backend='dsh',role_backends={},cleanup_after_article=True)
+    if publish_ok:assert run_article(args,runtime=Writer())['ok']
+    else:
+        with pytest.raises(OSError):run_article(args,runtime=Writer())
+    assert events==(['publish','cleanup'] if publish_ok else ['publish'])

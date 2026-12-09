@@ -8,6 +8,7 @@ V2 CLI 权限策略（CAP-03 / R-003-AC-05）。
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from ._cli import executable_name
@@ -228,9 +229,10 @@ def build_v2_command(
         return cmd
 
     if backend == "dsh":
-        cmd = [binary or executable_name("dsh"), "--profile", "headless", "--json"]
+        patch = Path(__file__).resolve().parents[2] / 'config/dsh/research.patch.yml'
+        cmd = [binary or executable_name("dsh"), "--profile", "headless", "--patch", str(patch), "--json"]
         if session_id:
-            cmd.extend(["--resume", session_id])
+            cmd.extend(["--session-id", session_id])
         return cmd
     raise ValueError(f"Unsupported backend: {backend}")
 

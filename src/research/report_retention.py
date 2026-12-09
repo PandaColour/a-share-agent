@@ -192,6 +192,10 @@ def cleanup_analysis_reports(output_dir, *, now=None, dry_run=False):
         for item in records:
             if not _safe(root,item['path']) or item['path'].read_bytes()!=item['raw']:
                 raise RuntimeError('报告在清理规划后发生变化，停止清理')
+        # Preserve the tiny conclusion timeline before removing old full reports.
+        from src.research.conclusion_changes import archive_conclusions
+        for item in records:
+            archive_conclusions(item['report'], root)
         for path,content in writes.items():
             if not _safe(root,path):
                 raise RuntimeError('报告路径发生变化，停止清理')

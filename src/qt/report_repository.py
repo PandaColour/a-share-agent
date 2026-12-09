@@ -38,7 +38,7 @@ def latest_report(root, kind, symbol=None):
     paths = [root/'full_analysis.json', *root.glob('history/*/full_analysis.json')]
     if directory is not None:
         paths.extend(directory.glob('????-??-??.json'))
-    records = []
+    best = None
     for path in set(paths):
         try:
             report = read_report(path)
@@ -49,12 +49,14 @@ def latest_report(root, kind, symbol=None):
             stamp, modified = _rank(path, report)
             # A daily report retains role details omitted from its aggregate copy.
             # Prefer it for the same generation, but never over a newer report.
-            records.append(((stamp, path.parent == directory, modified), path, report))
+            rank = (stamp, path.parent == directory, modified)
+            if best is None or rank > best[0]:
+                best = (rank, path, report)
         except (OSError, ValueError, TypeError, KeyError):
             continue
-    if not records:
+    if best is None:
         return None, None
-    _, path, report = max(records, key=lambda row: row[0])
+    _, path, report = best
     return path, report
 
 

@@ -53,7 +53,8 @@ def main(argv=None):
                   f"持续跟踪池 {report.get('tracking_pool_count', '未知')} 只", flush=True)
         for row in report.get("stocks", []):
             if report.get('report_kind') == 'selection':
-                print(f"{row['symbol']} {row.get('name', '')} 本轮获得观察资格：{row.get('selection_reason', '')}", flush=True)
+                status = "待验证候选" if row.get("selection_status") == "PENDING" else "审核通过候选"
+                print(f"{row['symbol']} {row.get('name', '')} {status}：{row.get('selection_reason', '')}", flush=True)
                 continue
             value = row.get("predicted_return_5d_pct")
             prediction = f"{value:+.2f}%" if value is not None else "信息不足"

@@ -38,21 +38,30 @@ def _side_items(items, numbers):
                    for item in items) or '<p>资料不足，尚未建立对应关系。</p>'
 
 
-def attention_table_html(hotspot, graphs, catalog):
+def attention_table_html(hotspot, graphs, catalog, *, contextual=False):
     attention = hotspot.get('attention') or {}
     production = [item for graph in graphs for item in graph.get('production_inputs', [])]
     consumption = [item for graph in graphs for item in graph.get('consumption_outputs', [])]
     upcoming = [item for graph in graphs for item in graph.get('next_hotspots', [])]
+    policy_ids = attention.get('policy_evidence_ids', []) if contextual else []
+    commentary_ids = attention.get('commentary_evidence_ids', []) if contextual else []
     ids = list(dict.fromkeys(attention.get('news_evidence_ids', []) + attention.get('social_evidence_ids', []) +
+                            policy_ids + commentary_ids +
                             [key for item in production + consumption + upcoming for key in item.get('evidence_ids', [])]))
     numbers = {key:index+1 for index,key in enumerate(ids)}
     center = paragraph(hotspot.get('name'), attention.get('summary') or hotspot.get('heat_reason'))
-    center += paragraph('为什么现在热', attention.get('why_now') or hotspot.get('heat_reason'))
+    reason_title = '当前催化与研究理由' if contextual else '为什么现在热'
+    center += paragraph(reason_title, attention.get('why_now') or hotspot.get('heat_reason'))
     if attention:
-        center += '<b>新闻关注依据</b>' + evidence_html(attention.get('news_evidence_ids', []), catalog, numbers=numbers, compact=True)
+        if not contextual or attention.get('news_evidence_ids'):
+            center += '<b>新闻关注依据</b>' + evidence_html(attention.get('news_evidence_ids', []), catalog, numbers=numbers, compact=True)
+        if policy_ids:
+            center += '<b>官方政策依据</b>' + evidence_html(policy_ids, catalog, numbers=numbers, compact=True)
+        if commentary_ids:
+            center += '<b>市场评论观点</b>' + evidence_html(commentary_ids, catalog, numbers=numbers, compact=True)
         center += '<b>社交关注依据</b>' + evidence_html(attention.get('social_evidence_ids', []), catalog, numbers=numbers, compact=True)
         if not attention.get('social_evidence_ids'):
-            center += '<p>本主题仅有新闻依据，社交关注未验证。</p>'
+            center += '<p>社交关注未验证。</p>' if contextual else '<p>本主题仅有新闻依据，社交关注未验证。</p>'
     else:
         center += '<p>旧报告未提供结构化注意力证据。</p>'
     html = ('<table width="100%" cellspacing="0" cellpadding="12" border="1" style="border-color:#d8e2eb;">'

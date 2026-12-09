@@ -212,7 +212,7 @@ class SettingsWidgetTests(unittest.TestCase):
             widget = AgentSettingsWidget(config_path=path)
             self.assertFalse(path.exists())
             self.assertEqual(widget.default_combo.count(), 3)
-            self.assertEqual(set(widget.role_combos), {'HOTSPOT', 'INDUSTRY', 'COMPANY', 'SKEPTIC', 'PRICE', 'EVENT', 'FLOW', 'RISK', 'MEDIA'})
+            self.assertEqual(set(widget.role_combos), {'HOTSPOT', 'INDUSTRY', 'COMPANY', 'SKEPTIC', 'PRICE', 'EVENT', 'FLOW', 'RISK', 'MEDIA', 'MONITOR'})
             widget.default_combo.setCurrentText('claude')
             widget.role_combos['PRICE'].setCurrentIndex(widget.role_combos['PRICE'].findData('codex'))
             expected = {'default_backend': 'claude', 'role_backends': {'PRICE': 'codex'}}

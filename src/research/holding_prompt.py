@@ -1,5 +1,6 @@
 """Index long evidence in prompts; retain exact full evidence in workspace files."""
 from copy import deepcopy
+from pathlib import Path
 import hashlib
 import json
 from src.utils.hold_stock_io import atomic_write_text
@@ -24,7 +25,15 @@ def _report_index(report, task_dir):
 
 def indexed_context(context, task_dir):
     value = deepcopy(context)
-    for stock in value.get('stocks', {}).values():
+    for symbol, stock in value.get('stocks', {}).items():
+        activity = stock.get('activity')
+        if activity and activity.get('full_input_ref'):
+            full = Path(activity['full_input_ref']).read_text(encoding='utf-8')
+            relative = f'inputs/activity/{symbol}.json'
+            atomic_write_text(task_dir/relative, full)
+            activity['full_input_ref'] = relative
+            if stock.get('holding_evidence', {}).get('activity'):
+                stock['holding_evidence']['activity'] = activity
         allowed = set(stock.get('evidence_ids', []))
         if allowed:
             stock['thesis_evidence_catalog'] = [r for r in stock.get('thesis_evidence_catalog', []) if r.get('id') in allowed]

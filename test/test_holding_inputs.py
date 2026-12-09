@@ -119,3 +119,58 @@ def test_all_longitudinal_reports_preserved_as_readable_files(tmp_path):
         assert ref['anchor'] == report['anchor']
         assert ref['week']['predicted_return_pct'] == report['week']['predicted_return_pct']
     assert context == original
+
+
+def test_live_and_fixed_holding_news_keep_real_observation_time(tmp_path):
+    from pathlib import Path
+    from src.research.holding_inputs import HoldingEvidenceProvider
+    from src.research.market_news import SINA_URL
+    from src.research.live_data import CHINA
+
+    started = datetime.now(CHINA)
+    article = {'id': '12345', 'create_time': started.isoformat(),
+               'rich_text': '工业富联服务器出口限制', 'title': '工业富联服务器出口限制'}
+
+    def fetch(url, **kwargs):
+        if url != SINA_URL:
+            raise RuntimeError('其他来源离线')
+        rows = [article] if kwargs['params']['page'] == 1 else []
+        return SimpleNamespace(raise_for_status=lambda: None,
+                               json=lambda: {'result': {'data': {'feed': {'list': rows}}}})
+
+    provider = HoldingEvidenceProvider(client=SimpleNamespace(query=lambda *args: []), http_get=fetch)
+    live = provider.collect('601138.SH', '工业富联', {}, started.date().isoformat(), tmp_path/'live')
+    event, = live['market_event_records']
+    raw = json.loads(Path(event['raw_path']).read_text())
+    assert event['observed_at'] == event['available_at'] == raw['fetched_at']
+    assert started.isoformat() < event['observed_at'] <= live['coverage']['to']
+    fixed = provider.collect('601138.SH', '工业富联', {}, started.isoformat(), tmp_path/'fixed')
+    assert fixed['coverage']['to'] == started.isoformat()
+    assert not fixed['market_event_records']
+    assert not any(r['id'] == event['id'] for r in fixed['records'])
+    assert any('截止后' in note for note in fixed['coverage']['limitations'])
+
+
+def test_sequential_live_stocks_keep_later_evidence_and_daily_price_anchor():
+    from src.research.holding_context import enrich_holding_context
+
+    symbols = ['601138.SH', '002463.SZ']
+    day = '2026-12-04'
+    bars = SimpleNamespace(dates=['2026-12-02', '2026-12-03'], close=[10, 11],
+                           open=[10, 11], high=[10, 11], low=[10, 11], volume=[1, 1])
+    context = {'as_of': day, 'stocks': {s: {'industry': '服务器', 'thesis_evidence_catalog': []} for s in symbols}}
+    metadata = {}
+    for i, symbol in enumerate(symbols):
+        observed = f'{day}T11:0{i}:00+08:00'
+        news = dict(id=f'news:{symbol}', title='服务器出口限制', content='服务器出口限制',
+                    kind='news', data_identity='real', source='test', url='https://example.org/news',
+                    published_at=f'{day}T10:00:00+08:00', available_at=observed, observed_at=observed)
+        metadata[symbol] = {'holding_evidence': {'coverage': {'to': observed, 'cutoff_mode': 'live_observed'},
+                            'records': [], 'sources': [], 'market_event_records': [news]}}
+    enrich_holding_context(context, {s: set() for s in symbols}, SimpleNamespace(bars={s: bars for s in symbols}),
+                           metadata, {s: {} for s in symbols})
+    assert context['as_of'] == f'{day}T11:01:00+08:00'
+    for symbol in symbols:
+        stock = context['stocks'][symbol]
+        assert [e['id'] for e in stock['major_event_evidence']] == [f'news:{symbol}']
+        assert stock['forecast_reference']['date'] == '2026-12-03'

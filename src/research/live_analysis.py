@@ -225,7 +225,10 @@ def _run_single_analysis(args, *, provider=None, agents=None, symbol=None, pool_
         if (snapshot.market or {}).get('publication_note') == 'current_daily_not_yet_published':
             report['limitations'].append(
                 f"当日日线仍在发布等待窗口，全部股票使用 {snapshot.market['last_closed_session']} 的真实完整日线作为预测基准。")
-        if hasattr(source, 'collect_holding'):
+        if hasattr(source, 'collect_holdings'):
+            for code, evidence in source.collect_holdings(metadata, pool, args.as_of).items():
+                metadata[code]['holding_evidence'] = evidence
+        elif hasattr(source, 'collect_holding'):
             for code in symbols:
                 metadata[code]['holding_evidence'] = source.collect_holding(code, metadata[code]['name'], pool[code], args.as_of)
         save_base(run_dir, 'snapshot.json', asdict(snapshot))
@@ -236,7 +239,10 @@ def _run_single_analysis(args, *, provider=None, agents=None, symbol=None, pool_
         report['snapshot_id'] = snapshot.snapshot_id
         context, evidence_ids = _build_context(snapshot, metadata, pool)
         from src.research.review_feedback import load_review_feedback
-        context['review_feedback'] = load_review_feedback(output_dir, snapshot.as_of)
+        from src.research.review_scope import filter_review_feedback, hotspot_names
+        feedback = load_review_feedback(output_dir, snapshot.as_of)
+        context['review_feedback'] = filter_review_feedback(feedback, symbols=symbols,
+            hotspots=[name for symbol in symbols for name in hotspot_names(pool[symbol])])
         if all('holding_evidence' in metadata[code] for code in symbols):
             from src.research.holding_context import enrich_holding_context
             enrich_holding_context(context, evidence_ids, snapshot, metadata, pool, output_root=output_dir)

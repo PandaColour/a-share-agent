@@ -25,6 +25,7 @@ from src.research.contracts.validation import (
 from src.utils.app_config import load_app_config
 from src.utils.hold_stock_io import atomic_write_text
 from .json_protocol import extract_json_object
+from .payload_file import allows_payload_file, read_payload_file
 from .prompts import final_answer_prompt, render_prompt
 from .skill_workspace import prepare_workspace, workspace_instructions, claude_skill_permission
 from .data_skill_service import DataSkillService
@@ -256,6 +257,12 @@ class AgentRuntime:
         # CLI inputs must come from staged files, not the in-memory renderer or installed copies.
         prompt = prompt_path.read_text(encoding='utf-8')
         system_prompt = system_prompt_path.read_text(encoding='utf-8')
+        from .prompt_audit import prompt_audit
+        audit = prompt_audit(task.role, message, prompt, system_prompt, prepared.prompt_dir / 'templates')
+        audit.update(task_id=task.task_id, snapshot_id=task.snapshot_id,
+                     as_of=task.as_of, prompt_path=str(prompt_path),
+                     system_prompt_path=str(system_prompt_path))
+        atomic_write_text(turn_dir / 'prompt_audit.json', json.dumps(audit, ensure_ascii=False, indent=2))
         atomic_write_text(turn_dir / 'prompt.md', prompt)
         atomic_write_text(output_dir / 'prompt.md', prompt)
         atomic_write_text(turn_dir / 'system_prompt.md', system_prompt)
@@ -529,14 +536,24 @@ class AgentRuntime:
         mismatch = self._correlation_mismatch(task, envelope)
         if mismatch:
             return AgentResultStatus.FAILURE, f'invalid_result: {mismatch}', None, None
-        payload = envelope.get('payload')
+        file_result = 'payload_file' in envelope or 'payload_sha256' in envelope
+        if file_result:
+            if not allows_payload_file(task):
+                return AgentResultStatus.FAILURE, 'invalid_result: file payload not enabled', None, None
+            try:
+                payload = read_payload_file(output_dir, envelope)
+            except ValueError as exc:
+                return AgentResultStatus.FAILURE, f'invalid_result: {exc}', None, None
+        else:
+            payload = envelope.get('payload')
         if not isinstance(payload, dict) or not payload:
             return AgentResultStatus.FAILURE, 'invalid_result: success payload must be non-empty object', None, None
         # Preserve business identity if supplied so mismatches cannot be hidden.
         payload = dict(payload)
-        for key in ('task_id', 'snapshot_id', 'as_of', 'stock_code'):
-            if key in envelope:
-                payload.setdefault(key, envelope[key])
+        if not file_result:
+            for key in ('task_id', 'snapshot_id', 'as_of', 'stock_code'):
+                if key in envelope:
+                    payload.setdefault(key, envelope[key])
         payload_ref = str(output_dir / 'result.json')
 
         # 关联字段必须与 task 一致
@@ -561,7 +578,12 @@ class AgentRuntime:
                     # 不提升权限；剥离后仍可作为业务载荷
                     payload = {k: v for k, v in payload.items() if k != bad_key}
 
-        atomic_write_text(payload_ref, json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+        try:
+            atomic_write_text(payload_ref, json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+        except (UnicodeEncodeError, RecursionError):
+            if not file_result:
+                raise
+            return AgentResultStatus.FAILURE, 'invalid_result: payload_file cannot be serialized as UTF-8 JSON', None, None
         return AgentResultStatus.SUCCESS, None, payload, payload_ref
 
     def _correlation_mismatch(

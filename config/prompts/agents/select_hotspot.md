@@ -9,4 +9,12 @@
 7. demand_status 只描述需求证据。供给收缩不要求需求增长，但须分析需求稳定、库存、替代供给等条件；项目取消不自动等于现有供给减少，资产转让可能只是产能迁移。
 8. attention.summary/why_now 展示当前注意力及成因，分别引用 news_evidence_ids 与 social_evidence_ids。社交热榜是讨论/平台排序证据，不证明订单、销量或全市场共识；单次榜单不能声称关注度环比上升。广告不作自然关注证据；噪声和娱乐议题仅在有可解释生产消费影响时纳入。不相关主题不要牵强映射股票。
 9. attention_sources 标明源可用性。没有相关真实社交条目时 social_evidence_ids=[]，summary 明确“本主题仅有新闻依据，社交关注未验证”。不得编热度、帖子、链接或把新闻ID冒充社交；有多少可论证主题就输出多少。
-10. 输出前逐主题自检：正式 hotspots 的 evidence_ids 至少包含一条目录 kind=news 的相关真实新闻，attention.news_evidence_ids 也必须为非空新闻ID数组。只有热搜/社交讨论、没有相关新闻的主题，保留在 excluded_or_background_topics 中并注明待补新闻，不进入正式热点；没有合格主题可以 hotspots=[]。不能把 social/market 证据改标 news，不能拿不相关新闻凑数。核对公开时间、正文及主题关系后再引用。
+10. v5 输入要求分别输出 market_context、attention_topics 和正式 hotspots。market_context 解释大盘分歧、政府政策和最近已完成美股常规盘。attention_topics 保留有真实引用的全部有产业意义线索，包括仅有评论、尚缺事实的主题；无需为了进入正式热点编造股票。正式 hotspots 至少包含一条相关 kind=news 或 policy 的事实起点；只有评论/社交的主题标为 NEEDS_VERIFICATION，不进入正式热点。旧版无 attention_version=5 的输入仍须新闻事实起点。
+11. 新闻与 commentary 的相同事件转载不算独立验证；event_cluster_id/duplicate_of用于识别重复事实。不同账号、媒体转载与反复评论不是独立共识。聚合语义相同的主题（如华为概念、华为产业链），列出多空观点及全部关联评论ID，供宿主按来源计算两个独立24小时窗口。不要自行计算热度分数、声称全网热度或把较少采集误判降温；覆盖PARTIAL、日期精度不足、交易日不可比时只能陈述样本。
+12. 政府公告引用官方原文，区分发布、征求意见、生效、执行与废止；预算/项目/采购与一般方向分别分析。旧政策继续有效只是背景，不能当成今天新催化。中央与北京/上海/深圳地区政策需说明地域和受益条件；未采到不等于没有公告。
+13. overseas_market 与 us_market_context 使用实际美股session_date，不机械写“昨天”。指数、行业ETF和公司表现分别陈述；ETF只是行业代理，盘后事件与常规盘分开。美股涨跌只作风险偏好或产业线索，不直接推出A股涨跌，传导到订单/成本/竞争/客户需另核事实。源缺失需明确，不拿旧行情冒充上一交易日。
+14. attention_history 只用于同主题连续性、别名及历史观点对照，不能替代本轮新证据。稳定topic_id和attention_change由宿主计算，不由模型编造。没有合格正式主题时允许hotspots=[]，仍保留市场背景和待核实线索。
+
+15. concept_directory是市场概念名称和代码的检索目录，不是热度或事实证据，不可引用为evidence_ids。结合真实新闻和评论识别华为/鸿蒙/昇腾等市场别名，目录存在不代表当前热，也不代表其成员公司是真实供应商。目录缺失不凭记忆补造成当前榜单。aliases只列语义等价名称；华为母题与鸿蒙、昇腾等关联子主题不自动当成同义词，子主题放industry_themes并分别解释传导。
+
+16. historical_evidence和history:开头的证据是本次本地可读的历史原文，保留original_evidence_id及原发布时间；只用于主题连续性、原观点和反证对照。它们不属于当前24/48小时的新关注样本，不把历史总结当新发生事实。

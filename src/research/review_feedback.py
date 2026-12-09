@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from src.research.industrial_evidence import cutoff_datetime
 
 
-def load_review_feedback(root, as_of):
+def _load_legacy_feedback(root, as_of):
     root = Path(root).resolve()
     path = root/'review_feedback.json'
     empty = {'status':'UNAVAILABLE', 'lessons':[],
@@ -44,3 +44,29 @@ def load_review_feedback(root, as_of):
                     note='历史复盘经验是待核验研究参考，不是新市场事实或提高准确率的证明。')
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         return dict(empty, status='INVALID', note=f'复盘经验未加载：{exc}')
+
+
+def load_review_feedback(root, as_of):
+    from src.research.review_lessons import archived_reports, feedback_from_reports
+    cutoff = min(cutoff_datetime(as_of), datetime.now(ZoneInfo('Asia/Shanghai')))
+    try:
+        reports = archived_reports(root)
+        if reports:
+            return feedback_from_reports(reports,cutoff.isoformat())
+        legacy = _load_legacy_feedback(root,as_of)
+        if legacy['status'] != 'AVAILABLE':
+            return legacy
+        source = legacy['source_report']
+        report = json.loads(Path(source).read_text(encoding='utf-8'))
+        return feedback_from_reports([(report,source)],cutoff.isoformat())
+    except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+        return {'status':'INVALID','lessons':[],'lesson_registry':[], 'note':f'经验档案未加载：{exc}'}
+
+
+def preserve_legacy_feedback(root):
+    """Import the verified legacy source before a new publication replaces its pointer."""
+    from src.research.review_lessons import archive_review
+    legacy = _load_legacy_feedback(root,datetime.now(ZoneInfo('Asia/Shanghai')).isoformat())
+    if legacy['status'] == 'AVAILABLE':
+        report = json.loads(Path(legacy['source_report']).read_text(encoding='utf-8'))
+        archive_review(root,report)

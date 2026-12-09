@@ -66,7 +66,9 @@ def load_research_symbols(explicit: str | None = None) -> list[str]:
 class LiveSnapshotProvider:
     """Collect 60 complete daily bars with verifiable source provenance."""
 
-    def __init__(self, output_dir: Path, *, primary="tushare"):
+    def __init__(self, output_dir: Path, *, primary="tushare", operating_collector=None):
+        from src.research.ths_operating import collect_operating
+        self.operating_collector = operating_collector or collect_operating
         self.primary = primary
         self.tushare = None
         if primary == "tushare":
@@ -78,10 +80,39 @@ class LiveSnapshotProvider:
     def _now(self) -> datetime:
         return datetime.now(CHINA)
 
-    def collect_holding(self, symbol, name, selected, as_of):
+    def _collect_operating(self, symbol, as_of):
+        from src.research.ths_operating import collect_operating_for_holding
+        return collect_operating_for_holding(symbol, self.output_dir/'holding'/symbol, as_of, self._now(),
+                                             self.operating_collector)
+
+    def collect_holdings(self, metadata, pool, as_of):
+        # Collect operating pages before freezing each stock's evidence coverage.
+        operating = {symbol: self._collect_operating(symbol, as_of) for symbol in metadata}
+        return {symbol: self.collect_holding(symbol, info['name'], pool[symbol], as_of, operating=operating[symbol])
+                for symbol, info in metadata.items()}
+
+    def collect_holding(self, symbol, name, selected, as_of, *, operating=None):
+        from src.research.evidence_scope import evidence_available_at, is_business_evidence
         from src.research.holding_inputs import HoldingEvidenceProvider
-        return HoldingEvidenceProvider(client=self.tushare).collect(
-            symbol, name, selected, as_of, self.output_dir / 'holding' / symbol)
+        from src.utils.hold_stock_io import atomic_write_text
+
+        record, source = operating if operating is not None else self._collect_operating(symbol, as_of)
+        directory = self.output_dir / 'holding' / symbol
+        result = HoldingEvidenceProvider(client=self.tushare).collect(symbol, name, selected, as_of, directory)
+        cutoff = result.get('coverage', {}).get('to') or as_of
+        if record and is_business_evidence(record, symbol) and evidence_available_at(record, cutoff):
+            result['records'].append(record)
+        elif record:
+            source = dict(source, status='outside_cutoff', count=0)
+        result['sources'].append(source)
+        atomic_write_text(directory/'holding_evidence.json', json.dumps(result, ensure_ascii=False, indent=2))
+        from src.research.market_activity import ACTIVITY, compact_activity
+        # Freeze to the same evidence cutoff, including date-only analysis requests.
+        activity = ACTIVITY.collect(symbol, cutoff)
+        target = directory / 'market_activity.json'
+        atomic_write_text(target, json.dumps(activity, ensure_ascii=False, indent=2, allow_nan=False))
+        result['activity'] = compact_activity(activity, target.resolve())
+        return result
 
     def _get_json(self, url: str, params: dict) -> dict:
         response = requests.get(url, params=params, timeout=(5, 12),

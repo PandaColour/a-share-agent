@@ -7,6 +7,8 @@ import json
 import re
 import tempfile
 import math
+import threading
+from functools import wraps
 from datetime import datetime, date
 from pathlib import Path
 from src.utils.app_config import get_output_dir
@@ -23,6 +25,17 @@ SELL_STATUS = "sell"
 WATCH_STATUS = "watch"
 NEW_STATUS = "new"
 VALID_BUY_STATUSES = {BUY_STATUS, SELL_STATUS, WATCH_STATUS, NEW_STATUS}
+
+
+POOL_LOCK = threading.RLock()
+
+
+def serialized_pool_write(function):
+    @wraps(function)
+    def locked(*args, **kwargs):
+        with POOL_LOCK:
+            return function(*args, **kwargs)
+    return locked
 
 
 def _shanghai_datetime(value=None):
@@ -53,6 +66,7 @@ def holding_analysis_eligible(row, as_of=None):
         return False
 
 
+@serialized_pool_write
 def set_stock_tracking_status(symbol, status, *, cost=None, purchase_date=None,
                               hold_stock_path=None, as_of=None, watch_quote=None, expected_row=None):
     """Save a deliberate tracking choice without rewriting origin or other entries."""
@@ -148,6 +162,7 @@ def validate_stock_symbol(symbol) -> str:
     return symbol
 
 
+@serialized_pool_write
 def add_manual_stock(stock, *, output_dir=None, as_of=None):
     """Admit a resolved identity for today without inventing an approved thesis."""
     symbol = validate_stock_symbol(stock.get('symbol'))
@@ -206,8 +221,9 @@ def validate_selected_stocks(stocks):
     json.dumps(stocks, ensure_ascii=False, allow_nan=False)
 
 
+@serialized_pool_write
 def replace_selected_stocks(stocks, *, output_dir=None, selection_metadata) -> Path:
-    """Merge approved research into the ongoing pool without removing prior tasks."""
+    """Merge admitted research, retaining pending evidence and prior user tracking."""
     if (not isinstance(selection_metadata, dict) or selection_metadata.get('ok') is not True
             or selection_metadata.get('data_identity') != 'real'):
         raise ValueError('仅允许保存完整成功的真实选股结果')
@@ -324,6 +340,7 @@ def _write_config(config, hold_stock_path: Optional[Union[str, Path]] = None):
     atomic_write_text(config_path, json.dumps(config, ensure_ascii=False, indent=2, allow_nan=False))
 
 
+@serialized_pool_write
 def update_stock_in_hold_config(symbol, updates, hold_stock_path: Optional[Union[str, Path]] = None):
     """更新持仓配置中指定股票的字段"""
     config = _read_config(hold_stock_path)
@@ -339,6 +356,7 @@ def update_stock_in_hold_config(symbol, updates, hold_stock_path: Optional[Union
     raise ValueError(f"未找到股票 {symbol}")
 
 
+@serialized_pool_write
 def add_stock_to_hold_config(stock_data, hold_stock_path: Optional[Union[str, Path]] = None):
     """添加新股票到持仓配置"""
     config = _read_config(hold_stock_path)
@@ -348,6 +366,7 @@ def add_stock_to_hold_config(stock_data, hold_stock_path: Optional[Union[str, Pa
     _write_config(config, hold_stock_path)
 
 
+@serialized_pool_write
 def add_buy_recommendations_to_watch(analysis_results: List[Dict],
                                      as_of_date: Optional[str] = None,
                                      hold_stock_path: Optional[Union[str, Path]] = None) -> Dict:

@@ -1,7 +1,6 @@
-"""DSH headless adapter, based on the supplied agent.zip and installed CLI help.
+"""DSH official headless adapter.
 
-The installed harness emits --json run events (older starter used
---output-format json). Research uses the existing controlled AgentRuntime process
+The project overlay selects the official runner with --json / --session-id. Research uses the existing controlled AgentRuntime process
 runner, not the reference adapter's unrestricted subprocess environment.
 """
 import json

@@ -370,3 +370,11 @@ def test_aggregate_without_original_is_excluded_with_publication_limitation(tmp_
     assert read_holding_history(tmp_path, SYMBOL, '2026-11-21') == []
     history = collect_holding_history(tmp_path, SYMBOL, '2026-11-21', {})
     assert any('汇总' in note and '原始发布' in note for note in history['limitations'])
+
+def test_entry_review_error_identifies_missing_reference():
+    from src.research.holding_history import validate_entry_review
+    value = {'status': 'PENDING', 'original_logic': '订单兑现', 'changes_since_entry': '待核验',
+             'supporting_changes': [], 'contradicting_changes': [], 'next_checks': ['核验订单'],
+             'evidence_ids': ['event:002074.SZ:0']}
+    with pytest.raises(ValueError, match='event:002074.SZ:0'):
+        validate_entry_review(value, {'event:002074.SZ:1'})

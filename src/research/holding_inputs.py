@@ -110,6 +110,8 @@ class HoldingEvidenceProvider:
         directory.mkdir(parents=True, exist_ok=True)
         cutoff = cutoff_datetime(as_of)
         now = datetime.now(cutoff.tzinfo)
+        requested_cutoff = cutoff
+        live = as_of == now.date().isoformat()
         cutoff = min(cutoff, now)
         entry = selected.get('first_selected_at')
         start = cutoff_datetime(entry) if entry else cutoff - timedelta(days=30)
@@ -161,17 +163,35 @@ class HoldingEvidenceProvider:
         except Exception as exc:
             source['error'] = type(exc).__name__
         sources_news = []
+        market_event_records = []
         try:
             from src.research.market_news import MarketNewsProvider
             articles = MarketNewsProvider(directory, client=self.client, http_get=self.http_get)._news(
-                cutoff, directory, sources_news)
+                None if live else cutoff, directory, sources_news)
+            if live:
+                cutoff = min(requested_cutoff, datetime.now(cutoff.tzinfo))
+            outside = [row for row in articles if any(
+                row.get(key) and source_timestamp(row[key]) > cutoff
+                for key in ('published_at', 'available_at', 'observed_at', 'collected_at'))]
+            if outside:
+                coverage['limitations'].append(f'{len(outside)} 条新闻在研究截止后发布或观察，已排除。')
+                excluded = {row['id'] for row in outside}
+                articles = [row for row in articles if row['id'] not in excluded]
+            from src.research.major_events import build_major_events
+            event_ids = {ref for event in build_major_events(articles, cutoff.isoformat())
+                         for ref in event['evidence_ids']}
+            market_event_records = [row for row in articles if row['id'] in event_ids]
             for row in articles:
                 if (cutoff_datetime(row['published_at']) >= bounded_start
-                        and any(token in (row.get('title','')+' '+row.get('content','')) for token in (symbol[:6], name))):
+                        and any(token in (row.get('title','')+' '+row.get('content','')) for token in (symbol[:6], name) if token)):
                     records.append(dict(row, symbol=symbol, kind='news', data_identity='real'))
         except Exception as exc:
             coverage['limitations'].append('个股新闻不可用：'+type(exc).__name__)
+        if live:
+            coverage['to'] = min(requested_cutoff, datetime.now(cutoff.tzinfo)).isoformat()
+            coverage['cutoff_mode'] = 'live_observed'
         sources.extend(sources_news)
-        result = {'records':records, 'sources':sources, 'coverage':coverage}
+        result = {'records':records, 'sources':sources, 'coverage':coverage,
+                  'market_event_records':market_event_records}
         atomic_write_text(directory/'holding_evidence.json', json.dumps(result, ensure_ascii=False, indent=2))
         return result

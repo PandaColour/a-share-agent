@@ -316,3 +316,47 @@ def test_missing_social_remains_optional_and_explicit(tmp_path):
     assert snapshot['social_attention'] == []
     assert len(snapshot['attention_sources']) == 2
     assert all(s['status'] == 'unavailable' for s in snapshot['attention_sources'])
+
+
+def test_public_evidence_keeps_native_transport_for_shenzhen_tls_fallback(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+
+    import requests
+    from curl_cffi import requests as curl_requests
+    from src.research import market_news
+
+    def native_get(url, **options):
+        if urlsplit(url).hostname == 'search.gd.gov.cn':
+            raise requests.exceptions.ProxyError('OpenSSL proxy TLS error')
+        return SimpleNamespace(url=url, content=b'', status_code=403)
+
+    fallback_calls = []
+
+    def fallback_get(url, **options):
+        fallback_calls.append(url)
+        return SimpleNamespace(url=url, content=b'attentionCallback({"results":[]})', status_code=200)
+
+    real_collect = market_news.collect_public_context
+    collector_options = {}
+
+    def capture_collect(*args, **kwargs):
+        collector_options.update(kwargs)
+        return real_collect(*args, **kwargs)
+
+    monkeypatch.setattr(requests, 'get', native_get)
+    monkeypatch.setattr(curl_requests, 'get', fallback_get)
+    monkeypatch.setattr(market_news, 'collect_public_context', capture_collect)
+    provider = market_news.MarketNewsProvider(tmp_path, client=Client(), clock=lambda: NOW)
+    monkeypatch.setattr(provider, '_news', lambda *args, **kwargs: [])
+    monkeypatch.setattr(market_news.SocialAttentionProvider, 'collect',
+                        lambda *args, **kwargs: {'attention_sources': []})
+
+    _, _, public = provider._public_evidence(tmp_path, [], None)
+
+    assert collector_options['http_get'] is native_get
+    assert collector_options['max_workers'] == 2
+    assert len(fallback_calls) == 3
+    shenzhen = next(item for item in public['context_sources'] if item['source'] == 'policy_shenzhen')
+    assert shenzhen['pages'] == 3
+    assert 'transport_ProxyError' not in shenzhen['gaps']

@@ -70,3 +70,36 @@ SKEPTIC_SHAPE = {'reviews':[{'symbol':'提案代码','verdict':'APPROVE/PENDING/
     'required_followup':['尚需验证的指标与条件']}]}
 
 SHAPES = {'HOTSPOT':HOTSPOT_SHAPE,'INDUSTRY':INDUSTRY_SHAPE,'COMPANY':COMPANY_SHAPE,'SKEPTIC':SKEPTIC_SHAPE}
+
+
+def selection_shape(role, version=4):
+    """Versioned instructions keep archived v4 runs replayable."""
+    from copy import deepcopy
+    shape = deepcopy(SHAPES[role])
+    if version < 5 or role != 'HOTSPOT':
+        return shape
+    shape['market_context'] = {
+        'domestic_summary': '大盘评论的分歧、样本范围；缺口如实说明',
+        'policy_summary': '中央、北京、上海、深圳政策阶段及产业影响；未采到不等于没有政策',
+        'us_summary': '最近已完成美股常规盘的实际交易日期、指数及行业分化和A股传导条件',
+        'evidence_ids': ['支持背景判断的真实ID，无可得数据则空数组并说明缺口'],
+    }
+    shape['attention_topics'] = [{
+        'id': 'a1', 'name': '语义聚合的市场关注主题', 'aliases': ['同一主题的其他叫法'],
+        'summary': '关注原因、来源范围和意见分歧，不把讨论当事实',
+        'industry_themes': ['可能映射的具体产业子主题'],
+        'neutral_case': [{'claim': '中性或条件性观点，无则空数组', 'evidence_ids': ['真实ID']}],
+        'catalysts': [{'claim': '当前催化、已发生或待发生的具体条件', 'evidence_ids': ['真实ID']}],
+        'bull_case': [{'claim': '看多观点或驱动，非既定事实', 'evidence_ids': ['真实ID']}],
+        'bear_case': [{'claim': '看空观点或约束', 'evidence_ids': ['真实ID']}],
+        'evidence_ids': ['归属于主题的评论和其他证据ID，覆盖两个窗口的全部相关评论'],
+        'research_status': 'DISCOVERED/NEEDS_VERIFICATION/RESEARCHABLE',
+        'missing_information': ['待补事实或商业传导资料'],
+    }]
+    hotspot = shape['hotspots'][0]
+    hotspot['attention_topic_id'] = 'attention_topics中对应id'
+    hotspot['evidence_ids'] = ['真实证据ID，至少一条相关kind=news或policy事实起点']
+    hotspot['attention']['news_evidence_ids'] = ['相关新闻ID，政策单独驱动可空']
+    hotspot['attention']['policy_evidence_ids'] = ['相关官方政策ID，无则空']
+    hotspot['attention']['commentary_evidence_ids'] = ['相关市场评论ID，无则空']
+    return shape

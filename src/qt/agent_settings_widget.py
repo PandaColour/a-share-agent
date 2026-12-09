@@ -8,6 +8,7 @@ from src.research.agent_settings import (
 )
 
 ROLE_LABELS = {
+    'MONITOR': '盯盘 · 盘中状态与异动',
     'MEDIA': '自媒体 · 公众号写作',
     'HOTSPOT': '选股 · 结构变化发现', 'INDUSTRY': '选股 · 供需传导推演',
     'COMPANY': '选股 · 企业映射与预期差', 'SKEPTIC': '选股 · 独立反证', 'PRICE': '预测 · 价格与情景',
