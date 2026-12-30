@@ -19,3 +19,6 @@ Python 已为每个 proposals 项附加 financial_baseline，并独立收集最�
 准入与审核分开：APPROVE 和 PENDING 均可进入今日新增研究名单，PENDING 必须保留缺口与补证计划，不能改写为 APPROVE。REJECT 不进入新增。新股票默认状态为空，当天参与持股分析；只有用户点观察/买入才持续跟踪。
 
 对照 proposals 与 inputs/evidence_catalog.json 中宿主新增的同公司 ths_operating 记录。用实际产量、销量、库存和可核验客户/供应商集中度复核受益路径或提出反证，引用证据 ID 并说明原单位、期末/累计口径及报告期。最新公告日期只对应网页运营数据栏，报告期和本次采集时间均不可当作首次披露。匿名客户或供应商仅支持集中度，身份未知。operating_sources 或 missing_sections 显示缺失时列出待核实事项。该来源用于经营交叉验证，financial_review 仍引用规定的财务指标与官方分部原文。
+
+## 事件观察复核
+对 proposals 中有 event_watch 的公司，逐项复核事件原文、真实主营、需求信号与待兑现条件。在 reason 中说明尚缺何种订单或收入验证，required_followup 写明指标与时间。已有需求信号、真实受益路径而订单未兑现，判 PENDING，不能单凭没有合同、已经上涨就判 FAIL 或 REJECT。若业务不匹配、关键事实被推翻或失效条件已触发，照常 REJECT。待验证仅供用户观察选择，不构成买入信号。

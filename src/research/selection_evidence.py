@@ -123,6 +123,8 @@ def attach_thesis(row, review, hotspots, chains, catalog, *, attention_context=N
     # cannot change the evidence behind this hypothesis.
     thesis = {k:deepcopy(row[k]) for k in ('symbol','business_exposure','expectation_gap','catalyst_horizon_days',
         'verification_plan','invalidation_conditions','key_claims','missing_information','company_roles')}
+    if row.get('event_watch'):
+        thesis['event_watch'] = deepcopy(row['event_watch'])
     used = referenced_evidence_ids([row, review, groups, graphs, attention_context], catalog)
     thesis.update(hypothesis=row['selection_reason'], hotspot_context=deepcopy(groups),
         financial_baseline=deepcopy(row.get('financial_baseline')),

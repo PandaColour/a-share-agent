@@ -40,6 +40,19 @@ def selection_pool_summary(report):
     return ' · '.join(parts)
 
 
+def screening_lines(hotspot):
+    audit = hotspot.get('company_screening') or {}
+    labels = {'APPROVE': '通过', 'PENDING': '待验证', 'REJECT': '审核未通过'}
+    lines = []
+    if audit.get('no_match_reason'):
+        lines.append(f"目录检索「{'、'.join(audit['search_terms'])}」未匹配。{audit['no_match_reason']}")
+    for row in audit.get('reviewed', []) + audit.get('excluded', []):
+        label = labels.get(row.get('verdict'), '未提案')
+        reasons = [row['reason'], *row.get('gate_reasons', [])]
+        lines.append(f"{row['name']}（{row['symbol']}）· {label}　" + '；'.join(reasons))
+    return lines
+
+
 def narrative_markdown(report):
     """Use the same stored narratives in aggregate and daily readable reports."""
     lines = []
@@ -49,12 +62,16 @@ def narrative_markdown(report):
             lines.extend([f"## 热点：{hotspot['name']}", '', '### 当前热点原因', '', hotspot['heat_reason'], ''])
             lines.extend(attention_markdown(hotspot, report.get('supply_chains', [])))
             lines.extend(business_markdown(hotspot.get('business_model')))
+            if screened := screening_lines(hotspot):
+                lines.extend(['### 上市公司核查', '', *('- ' + line for line in screened), ''])
             lines.extend(['### 下一阶段候选股票与入选理由', ''])
             candidates = [stocks[s] for s in hotspot.get('selected_symbols', []) if s in stocks]
             if not candidates:
                 lines.extend(['当前没有通过审核的候选股票。', ''])
             for row in candidates:
                 lines.extend([f"**{row['symbol']} {row.get('name', '')}**", ''])
+                if event := row.get('event_watch'):
+                    lines.extend(['事件驱动 · 待验证', '', event['demand_signal'], '', event['pending_confirmation'], ''])
                 names = {h['id']: h['name'] for h in report.get('hotspots', [])}
                 for role in row.get('hotspot_roles', []):
                     side = {'PRODUCTION': '生产端', 'CONSUMPTION': '消费端'}.get(role['side'], role['side'])

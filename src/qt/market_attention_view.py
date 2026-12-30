@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QVBoxLayout, 
 
 from src.qt.selection_process import paragraph
 from src.research.report_attention_context import cited_evidence_ids
+from src.research.report_narratives import screening_lines
 
 RESEARCH_STATUS = {'DISCOVERED': '已发现', 'NEEDS_VERIFICATION': '待核验', 'RESEARCHABLE': '可研究'}
 ATTENTION_STATUS = {'NEW_IN_SAMPLE': '样本中新出现', 'RISING': '样本关注升温', 'STABLE': '样本关注基本持平',
@@ -197,5 +198,11 @@ class MarketAttentionView(QWidget):
                               ('<h3>来源覆盖</h3>' + _items(coverage) if coverage else ''))
         topics = report.get('attention_topics', [])
         self.topics_button.setText(f'市场关注线索（{len(topics)}）')
-        self.topics.setHtml(''.join(topic_html(topic, catalog) for topic in topics) or '<p>本轮尚无可展示线索</p>')
+        sections = []
+        for topic in topics:
+            sections.append(topic_html(topic, catalog))
+            for hotspot in report.get('hotspots', []):
+                if hotspot.get('topic_id') == topic.get('topic_id') and (lines := screening_lines(hotspot)):
+                    sections.append(f"<h4>{_escaped(hotspot['name'])} · 上市公司核查</h4>" + _items(lines))
+        self.topics.setHtml(''.join(sections) or '<p>本轮尚无可展示线索</p>')
         self.show()

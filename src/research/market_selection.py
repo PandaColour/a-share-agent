@@ -17,6 +17,7 @@ from src.research.contracts.task import AgentTask
 from src.research.selection_contracts import validate_hotspots, validate_chains, validate_candidates, validate_reviews
 from src.research.selection_evidence import base_catalog, add_supplements, evidence_index, attach_thesis
 from src.research.selection_shapes import selection_shape
+from src.research.company_screening import company_search, validate_screening
 from src.research.agent_settings import SELECTION_ROLES, validate_agent_settings
 
 
@@ -235,9 +236,20 @@ class MarketSelectionAgents:
         directory = {}
         for row in universe.values():
             directory.setdefault(row.get('industry') or '未分类', []).append([row['ts_code'], row['name']])
-        candidates = self._validated_stage('COMPANY', snapshot, dict(base, hotspots=hotspots, supply_chains=chains,
-            listed_stocks_by_industry=directory), catalog,
-            lambda p:validate_candidates(p, hotspots, chains, universe, catalog, as_of=self._evidence_cutoff))
+        company_context = dict(base, hotspots=hotspots, supply_chains=chains, listed_stocks_by_industry=directory)
+        if version >= 5:
+            company_context['company_search'] = company_search(
+                hotspots, chains, attention['attention_topics'], universe, catalog, self._evidence_cutoff)
+
+        def validate_companies(payload):
+            rows = validate_candidates(payload, hotspots, chains, universe, catalog, as_of=self._evidence_cutoff)
+            screening = validate_screening(payload, rows, company_context['company_search'], universe,
+                                           catalog, self._evidence_cutoff) if version >= 5 else {}
+            return rows, screening
+
+        candidates, screening = self._validated_stage('COMPANY', snapshot, company_context, catalog, validate_companies)
+        if screening:
+            base['company_screening'] = screening
         base['review_feedback'] = filter_review_feedback(self.review_feedback, symbols=[r['symbol'] for r in candidates],
             hotspots=hotspot_names({'hotspots':hotspots}))
         self.financial_collector(candidates, catalog, self.output_dir/'financial_verification', snapshot['as_of'])
@@ -271,6 +283,13 @@ class MarketSelectionAgents:
                 candidate['thesis']['shared_evidence_package'] = dict(package)
         for hotspot in hotspots:
             hotspot['selected_symbols'] = [r['symbol'] for r in accepted if hotspot['id'] in r['hotspot_ids']]
+            if hotspot['id'] in screening:
+                audit = screening[hotspot['id']]
+                audit['reviewed'] = [
+                    dict(symbol=r['symbol'], name=r['name'], verdict=reviews[r['symbol']]['verdict'],
+                         reason=reviews[r['symbol']]['reason'], gate_reasons=reviews[r['symbol']]['gate_reasons'])
+                    for r in candidates if hotspot['id'] in r['hotspot_ids']]
+                hotspot['company_screening'] = audit
         return {'market_summary':summary, 'hotspots':hotspots, 'supply_chains':chains, 'report_version':version, **attention,
                 'major_events':major_events, 'major_event_coverage':base['major_event_coverage'],
                 'event_assessments':{role:payload.get('event_assessments', []) for role,payload in self.role_reports.items()},

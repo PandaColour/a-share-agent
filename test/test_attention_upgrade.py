@@ -157,7 +157,10 @@ def test_v5_prompt_package_keeps_every_record_and_context(tmp_path):
     assert len(json.dumps(result,ensure_ascii=False))<1000
     assert 'market_context' in selection_shape('HOTSPOT',5)
     assert 'market_context' not in selection_shape('HOTSPOT',4)
-    assert selection_shape('COMPANY',5)==selection_shape('COMPANY',4)
+    company = selection_shape('COMPANY', 5)
+    assert company.pop('company_screening')[0]['excluded']
+    assert company['candidates'][0].pop('event_watch')['demand_signal']
+    assert company == selection_shape('COMPANY', 4)
 
 
 def test_holding_handoff_retains_referenced_policy_commentary_and_us_context():

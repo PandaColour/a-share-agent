@@ -76,6 +76,19 @@ def test_background_does_not_present_expected_session_as_observed(tmp_path):
     page.close()
 
 
+def test_market_clues_explain_screening_even_without_candidates(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    page = SelectionReportPage(tmp_path)
+    report = attention_fields(tmp_path)
+    report['hotspots'] = [dict(topic_id='topic:t1', name='安全服务', company_screening=dict(
+        excluded=[dict(name='测试企业', symbol='000001.SZ', reason='尚未核实<业务关联>')]))]
+    page.market_attention.render(report, {})
+    body = page.market_attention.topics.toPlainText()
+    assert '安全服务 · 上市公司核查' in body
+    assert '测试企业（000001.SZ）' in body and '尚未核实<业务关联>' in body
+    page.close()
+
+
 def test_background_explains_public_source_gaps_and_missing_us_subsections(tmp_path):
     app = QApplication.instance() or QApplication([])
     page = SelectionReportPage(tmp_path)

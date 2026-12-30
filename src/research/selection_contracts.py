@@ -330,6 +330,10 @@ def validate_candidates(payload, hotspots, chains, universe, catalog, *, as_of=N
         row['validation_gaps'] = []
         used_path = [e for link in links for e in graphs[link['hotspot_id']]['edges'] if e['id'] in link['edge_ids']]
         used_hotspots = [g for g in hotspots if g['id'] in group_ids]
+        if row.get('event_watch') is not None:
+            if not isinstance(row['event_watch'], dict):
+                raise ValueError('event_watch 必须是对象或 null')
+            refs(row['event_watch'].get('evidence_ids'), catalog)
         admission = {k:v for k,v in row.items() if k != 'quarter_outlook'}
         unavailable = _unavailable_references([admission, used_path, used_hotspots], catalog, as_of)
         if unavailable:

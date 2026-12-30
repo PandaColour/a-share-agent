@@ -76,6 +76,21 @@ def selection_shape(role, version=4):
     """Versioned instructions keep archived v4 runs replayable."""
     from copy import deepcopy
     shape = deepcopy(SHAPES[role])
+    if version >= 5 and role == 'COMPANY':
+        shape['company_screening'] = [{
+            'hotspot_id': 'h1',
+            'excluded': [{'symbol': '核查后未提案的上市代码',
+                          'category': 'UNRELATED/UNVERIFIED_BUSINESS/NO_DEMAND_SIGNAL/COUNTER_EVIDENCE',
+                          'reason': '该公司未提案的具体业务原因、缺口或反证',
+                          'evidence_ids': ['点名原文或同股业务证据ID']}],
+            'search_terms': ['确实未匹配时填写目录检索词，其他情况空数组'],
+            'no_match_reason': None,
+        }]
+        shape['candidates'][0]['event_watch'] = {
+            'hotspot_id': '关联热点ID，仅事件驱动待验证时填本对象，常规提案整个字段填null',
+            'demand_signal': '已发生的需求变化迹象',
+            'pending_confirmation': '尚未兑现的订单、收入等及核验条件',
+            'evidence_ids': ['该热点company_search.evidence_ids中的新闻或政策ID']}
     if version < 5 or role != 'HOTSPOT':
         return shape
     shape['market_context'] = {
